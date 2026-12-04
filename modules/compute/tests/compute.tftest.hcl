@@ -617,7 +617,7 @@ run "boot_survives_a_missing_instance_id" {
   command = plan
 
   assert {
-    condition     = strcontains(base64decode(aws_launch_template.this["x86_64"].user_data), "INSTANCE_ID=\"$(retry fetch_instance_id)\" || INSTANCE_ID=\"\"") && strcontains(base64decode(aws_launch_template.this["x86_64"].user_data), "if [ -z \"$INSTANCE_ID\" ]; then")
+    condition     = strcontains(base64decode(aws_launch_template.this["x86_64"].user_data), "INSTANCE_ID=\"$(retry fetch_imds meta-data/instance-id)\" || INSTANCE_ID=\"\"") && strcontains(base64decode(aws_launch_template.this["x86_64"].user_data), "if [ -z \"$INSTANCE_ID\" ]; then")
     error_message = "An IMDS failure must leave the instance id empty and skip the log stream, not abort boot."
   }
 
