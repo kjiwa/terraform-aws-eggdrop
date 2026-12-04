@@ -72,3 +72,12 @@ resource "aws_autoscaling_lifecycle_hook" "launching" {
   heartbeat_timeout      = 3600
   default_result         = "ABANDON"
 }
+
+# Nothing completes it: hold Terminating:Wait so the bot stays online until EC2 reclaims it.
+resource "aws_autoscaling_lifecycle_hook" "terminating" {
+  name                   = "terminating"
+  autoscaling_group_name = aws_autoscaling_group.this.name
+  lifecycle_transition   = "autoscaling:EC2_INSTANCE_TERMINATING"
+  heartbeat_timeout      = 120
+  default_result         = "CONTINUE"
+}

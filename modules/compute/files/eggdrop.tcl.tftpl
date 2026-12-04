@@ -184,10 +184,11 @@ proc eggdrop_heartbeat {minute hour day month year} {
   }
   set size [eggdrop_group_size]
   set on_slot [eggdrop_on_slot_server]
+  set ts [clock format [clock seconds] -format "%Y-%m-%dT%H:%M:00Z" -gmt 1]
   catch {
     exec aws cloudwatch put-metric-data --region $eggdrop_region \
       --namespace $eggdrop_namespace \
-      --metric-data MetricName=SiteUp,Value=1 MetricName=GroupSize,Value=$size MetricName=OnSlotServer,Value=$on_slot \
+      --metric-data Timestamp=$ts,MetricName=SiteUp,Value=1 MetricName=GroupSize,Value=$size,Timestamp=$ts MetricName=OnSlotServer,Value=$on_slot,Timestamp=$ts \
       > /dev/null 2> /dev/null &
   }
 }
