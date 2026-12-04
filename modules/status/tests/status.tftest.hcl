@@ -36,8 +36,8 @@ run "key_lives_in_ssm_and_the_shell_reads_the_same_token_key" {
   }
 
   assert {
-    condition     = length(output.origins) == 2 && length(output.behaviors) == 5
-    error_message = "The core module must supply the shell and Lambda origins and five behaviors."
+    condition     = length(output.origins) == 2 && length(output.behaviors) == 6
+    error_message = "The core module must supply the shell and Lambda origins and six behaviors."
   }
 }
 
