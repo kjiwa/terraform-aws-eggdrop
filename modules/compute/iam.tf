@@ -29,6 +29,7 @@ data "aws_iam_policy_document" "instance" {
       "${aws_s3_bucket.this.arn}/eggdrop/*",
       "${aws_s3_bucket.this.arn}/secret/*",
       "${aws_s3_bucket.this.arn}/bots/*",
+      "${aws_s3_bucket.this.arn}/builds/*",
     ]
   }
 
@@ -78,6 +79,13 @@ data "aws_iam_policy_document" "instance" {
     effect    = "Allow"
     actions   = ["s3:PutObject"]
     resources = ["${aws_s3_bucket.this.arn}/bots/*"]
+  }
+
+  statement {
+    sid       = "WriteBuildCache"
+    effect    = "Allow"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.this.arn}/builds/*"]
   }
 
   statement {

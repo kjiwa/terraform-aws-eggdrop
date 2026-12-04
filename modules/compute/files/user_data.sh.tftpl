@@ -16,8 +16,11 @@ readonly NICKS="${nicks}"
 # roster (eggdrop.tcl) is excluded: eggdrop-config-sync applies it in place.
 readonly CONFIG_HASH="${config_hash}"
 
-readonly HOME_DIR="/opt/eggdrop"
-readonly BUILD_DIR="/var/tmp/eggdrop-build"
+readonly HOME_DIR="$${EGGDROP_HOME_DIR:-/opt/eggdrop}"
+readonly BUILD_DIR="$${EGGDROP_BUILD_DIR:-/var/tmp/eggdrop-build}"
+readonly CACHE_DIR="$${EGGDROP_CACHE_DIR:-/var/tmp/eggdrop-cache}"
+readonly USER_DATA_LOG="$${EGGDROP_USER_DATA_LOG:-/var/log/user-data.log}"
+readonly RETRY_SLEEP_SECONDS="$${EGGDROP_RETRY_SLEEP_SECONDS:-10}"
 readonly TARBALL_KEY="eggdrop/eggdrop-$EGGDROP_VERSION.tar.gz"
 readonly TARBALL_WAIT_SECONDS=15
 readonly TARBALL_WAIT_TRIES=120
@@ -28,7 +31,7 @@ export AWS_USE_DUALSTACK_ENDPOINT=true
 export AWS_DEFAULT_REGION="$REGION"
 
 log() {
-  echo "[user-data] $*" | tee -a /var/log/user-data.log >&2
+  echo "[user-data] $*" | tee -a "$USER_DATA_LOG" >&2
 }
 
 # Boot runs once and nothing re-runs it, so a transient dnf or S3 failure
@@ -40,13 +43,93 @@ retry() {
       return 1
     fi
     _retry_tries=$((_retry_tries + 1))
-    sleep 10
+    sleep "$RETRY_SLEEP_SECONDS"
   done
 }
 
-fetch_instance_id() {
+fetch_imds() {
+  _imds_path="$1"
   _imds_token="$(curl -fsS -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token)"
-  curl -fsS -H "X-aws-ec2-metadata-token: $_imds_token" http://169.254.169.254/latest/meta-data/instance-id
+  curl -fsS -H "X-aws-ec2-metadata-token: $_imds_token" "http://169.254.169.254/latest/$_imds_path"
+}
+
+ensure_eggdrop_user() {
+  id eggdrop >/dev/null 2>&1 || useradd --system --home-dir "$HOME_DIR" --no-create-home eggdrop
+}
+
+cache_key() {
+  if [ -z "$IMAGE_ID" ]; then
+    return 1
+  fi
+  _cache_sha_prefix="$(printf '%.12s' "$EGGDROP_SHA256")"
+  printf 'builds/eggdrop-%s-%s-%s-%s.tar.gz\n' "$EGGDROP_VERSION" "$_cache_sha_prefix" "$IMAGE_ID" "$ARCH"
+}
+
+try_prebuilt_cache() {
+  _try_key="$(cache_key)" || return 1
+  if ! aws s3api head-object --bucket "$BUCKET" --key "$_try_key" >/dev/null 2>&1; then
+    log "Prebuilt cache miss: s3://$BUCKET/$_try_key"
+    return 1
+  fi
+  log "Fetching prebuilt cache: s3://$BUCKET/$_try_key"
+  rm -rf "$CACHE_DIR"
+  mkdir -p "$CACHE_DIR/extract"
+  if ! retry aws s3 cp "s3://$BUCKET/$_try_key" "$CACHE_DIR/bundle.tar.gz"; then
+    log "Prebuilt cache download failed; falling back to compile"
+    rm -rf "$CACHE_DIR"
+    return 1
+  fi
+  if ! tar xzf "$CACHE_DIR/bundle.tar.gz" -C "$CACHE_DIR/extract"; then
+    log "Prebuilt cache extract failed; falling back to compile"
+    rm -rf "$CACHE_DIR"
+    return 1
+  fi
+  if [ ! -d "$CACHE_DIR/extract/rpms" ] || [ ! -x "$CACHE_DIR/extract/eggdrop/eggdrop" ]; then
+    log "Prebuilt cache bundle incomplete; falling back to compile"
+    rm -rf "$CACHE_DIR"
+    return 1
+  fi
+  set -- "$CACHE_DIR/extract/rpms/"*.rpm
+  if [ ! -e "$1" ] || ! rpm -U --replacepkgs "$@"; then
+    log "Prebuilt cache rpm install failed; falling back to compile"
+    rm -rf "$CACHE_DIR"
+    return 1
+  fi
+  ensure_eggdrop_user
+  rm -rf "$HOME_DIR"
+  mkdir -p "$HOME_DIR"
+  if ! cp -a "$CACHE_DIR/extract/eggdrop/." "$HOME_DIR/"; then
+    log "Prebuilt cache copy failed; falling back to compile"
+    rm -rf "$CACHE_DIR" "$HOME_DIR"
+    return 1
+  fi
+  chown -R eggdrop "$HOME_DIR"
+  rm -rf "$CACHE_DIR"
+  return 0
+}
+
+save_prebuilt_cache() {
+  _save_key="$(cache_key)" || return 0
+  log "Saving prebuilt cache: s3://$BUCKET/$_save_key"
+  rm -rf "$CACHE_DIR"
+  mkdir -p "$CACHE_DIR/stage/rpms" "$CACHE_DIR/stage/eggdrop"
+  if ! retry dnf reinstall -y --downloadonly --downloaddir "$CACHE_DIR/stage/rpms" tcl; then
+    log "dnf download tcl failed; skipping cache upload"
+    rm -rf "$CACHE_DIR"
+    return 0
+  fi
+  if ! cp -a "$HOME_DIR/." "$CACHE_DIR/stage/eggdrop/"; then
+    log "Staging eggdrop for cache failed; skipping cache upload"
+    rm -rf "$CACHE_DIR"
+    return 0
+  fi
+  if tar czf "$CACHE_DIR/bundle.tar.gz" -C "$CACHE_DIR/stage" rpms eggdrop; then
+    retry aws s3 cp "$CACHE_DIR/bundle.tar.gz" "s3://$BUCKET/$_save_key" ||
+      log "Prebuilt cache upload failed; continuing"
+  else
+    log "Prebuilt cache tar failed; continuing"
+  fi
+  rm -rf "$CACHE_DIR"
 }
 
 make_swap() {
@@ -100,7 +183,7 @@ fetch_tarball() {
 
 build_eggdrop() {
   log "Compiling Eggdrop $EGGDROP_VERSION..."
-  id eggdrop >/dev/null 2>&1 || useradd --system --home-dir "$HOME_DIR" --no-create-home eggdrop
+  ensure_eggdrop_user
   mkdir -p "$HOME_DIR"
   chown eggdrop "$HOME_DIR" "$BUILD_DIR"
   (
@@ -121,11 +204,10 @@ fetch_config() {
   retry aws s3 cp "s3://$BUCKET/config/eggdrop-token" "$HOME_DIR/eggdrop-token"
   retry aws s3 cp "s3://$BUCKET/config/eggdrop-probe" "$HOME_DIR/eggdrop-probe"
   retry aws s3 cp "s3://$BUCKET/secret/status.key" "$HOME_DIR/status.key"
-  retry aws s3 cp "s3://$BUCKET/config/eggdrop-spot-drain" /usr/local/bin/eggdrop-spot-drain
   retry aws s3 cp "s3://$BUCKET/config/eggdrop-config-sync" /usr/local/bin/eggdrop-config-sync
   retry aws s3 cp "s3://$BUCKET/config/eggdrop-ready" /usr/local/bin/eggdrop-ready
   retry aws s3 cp "s3://$BUCKET/config/eggdrop-slot" /usr/local/bin/eggdrop-slot
-  chmod 0755 /usr/local/bin/eggdrop-spot-drain /usr/local/bin/eggdrop-config-sync /usr/local/bin/eggdrop-ready /usr/local/bin/eggdrop-slot
+  chmod 0755 /usr/local/bin/eggdrop-config-sync /usr/local/bin/eggdrop-ready /usr/local/bin/eggdrop-slot
   chmod 0600 "$HOME_DIR/status.key"
   chown -R eggdrop "$HOME_DIR"
 }
@@ -218,34 +300,32 @@ OnUnitActiveSec=1min
 [Install]
 WantedBy=timers.target
 UNIT
-
-  cat >/etc/systemd/system/eggdrop-spot-drain.service <<'UNIT'
-[Unit]
-Description=Stop eggdrop on a Spot interruption notice
-
-[Service]
-ExecStart=/usr/local/bin/eggdrop-spot-drain
-
-[Install]
-WantedBy=multi-user.target
-UNIT
 }
 
 main() {
   log "Config $CONFIG_HASH"
-  INSTANCE_ID="$(retry fetch_instance_id)" || INSTANCE_ID=""
-  readonly INSTANCE_ID
-  enable_swap
-  install_build_tools
-  fetch_tarball
-  build_eggdrop
+  INSTANCE_ID="$(retry fetch_imds meta-data/instance-id)" || INSTANCE_ID=""
+  IMAGE_ID="$(retry fetch_imds meta-data/ami-id)" || IMAGE_ID=""
+  ARCH="$(uname -m)"
+  readonly INSTANCE_ID IMAGE_ID ARCH
+  if try_prebuilt_cache; then
+    log "Installed prebuilt Eggdrop from cache"
+  else
+    enable_swap
+    install_build_tools
+    fetch_tarball
+    build_eggdrop
+    save_prebuilt_cache
+  fi
   fetch_config
   create_log_stream
   write_units
   systemctl daemon-reload
-  systemctl enable --now eggdrop.service eggdrop-spot-drain.service eggdrop-config-sync.timer
+  systemctl enable --now eggdrop.service eggdrop-config-sync.timer
   enable_security_updates
   log "Done."
 }
 
-main "$@"
+if [ "$${EGGDROP_USER_DATA_SOURCED:-0}" = "0" ]; then
+  main "$@"
+fi

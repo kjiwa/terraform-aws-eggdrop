@@ -4,7 +4,7 @@ Terraform module for a stateless [Eggdrop](https://www.eggheads.org/) IRC bot on
 
 The bot holds ops in your channels and ops the users you list when they join. It exists for networks without ChanServ, where a channel keeps its ops only while someone with ops stays in it: it runs several bots that op each other, so one that reconnects is opped by a peer that stayed. A client never re-ops a bot that rejoins an occupied channel.
 
-Nothing persists. The instance rebuilds its userfile from the module's inputs on every boot, so there is no data volume and no backup. A replacement compiles the pinned Eggdrop release from an S3 bucket the module owns.
+Nothing persists. The instance rebuilds its userfile from the module's inputs on every boot, so there is no data volume and no backup. The first boot on an AMI compiles the pinned Eggdrop release from the bot bucket and caches the bundle under `builds/` for subsequent boots.
 
 ## What it builds
 
@@ -175,8 +175,8 @@ Unit tests cannot start a bot. Before a release, build Eggdrop on Amazon Linux 2
 
 ## Limits
 
-- Each bot is one Spot instance, in whichever zone has capacity. A replacement takes minutes and the bot is off IRC for that time: the compile is the longest step.
-- One reclaim at a time keeps ops: the other bot stays in the channels and ops the replacement. Simultaneous reclaims, or `bots = 1`, drop ops until someone re-ops a bot.
+- Each bot is one Spot instance, in whichever zone has capacity. A cached replacement connects in under a minute; the first boot on a new AMI compiles Eggdrop and populates the cache.
+- A terminating lifecycle hook holds a departing Spot instance for 120 s so the bot stays online until EC2 reclaims it, letting a replacement connect before the old bot drops. Back-to-back reclaims within that overlap still keep ops as long as Spot capacity exists for the replacement; simultaneous reclaims, or `bots = 1`, drop ops until someone re-ops a bot.
 - With `ident`, the built-in identd answers any querier with the bot's current nick and shuts after its first reply, so the security group is what limits it to the IRC servers' IPv6 addresses. A server that queries from another address, or over IPv4, gets no answer and the IRC server falls back to the `~` username. A bot connected over IPv4 is not covered, and so is a host whose AAAA records rotate: the plan opens only the addresses it resolved.
 - Bots recognise each other by IPv6 address range. A bot connected over IPv4 (`ipv4_enabled`) is not recognised and is not opped by its peers.
 - The launch hook is a separate resource, so on the first apply of a version that adds it the group's first instances can launch before it exists.

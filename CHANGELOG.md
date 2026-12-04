@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.17.0
+
+Upgrading: the plan adds the `terminating` Auto Scaling lifecycle hook, removes `config/eggdrop-spot-drain`, updates the instance role policy (`builds/*`), updates `user_data` and `config/eggdrop.tcl` (triggering one make-before-break instance refresh), and updates the status-page modules to v0.12.0.
+
+### Added
+
+- `modules/compute`: `aws_autoscaling_lifecycle_hook.terminating` (`autoscaling:EC2_INSTANCE_TERMINATING`, `heartbeat_timeout = 120`, `default_result = "CONTINUE"`) holds a terminating instance until EC2 reclaims it instead of terminating immediately on the Spot notice.
+- `modules/compute`: prebuilt-binary cache in `builds/eggdrop-<version>-<sha256_prefix>-<image-id>-<arch>.tar.gz` (Eggdrop install directory plus the `tcl` RPM). Cache hits skip `dnf` build tools and compilation; any cache error falls back to compiling.
+- Status page modules bumped from v0.9.0 to v0.12.0 (lists every Spot reclaim warning with pool, outage, and pairing; adds `icon.svg` behavior).
+
+### Changed
+
+- `eggdrop_heartbeat` timestamps `SiteUp`, `GroupSize`, and `OnSlotServer` to the calendar minute (`:00Z`), matching `terraform-aws-status-page` v0.11.0's `canary_enabled = false` contract.
+
+### Removed
+
+- `spot-drain.sh` and `eggdrop-spot-drain.service` (replaced by the `terminating` lifecycle hook).
+
 ## v0.16.0
 
 Upgrading: roster-only. The plan changes `config/eggdrop.tcl` and no launch template or instance; the running bots reload in place within a minute.
