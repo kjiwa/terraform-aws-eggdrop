@@ -48,7 +48,7 @@ data "aws_iam_policy_document" "instance" {
     sid       = "CompleteLaunchHook"
     effect    = "Allow"
     actions   = ["autoscaling:CompleteLifecycleAction"]
-    resources = ["arn:aws:autoscaling:${data.aws_region.current.region}:${data.aws_caller_identity.default.account_id}:autoScalingGroup:*:autoScalingGroupName/${local.name}"]
+    resources = ["arn:aws:autoscaling:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:autoScalingGroup:*:autoScalingGroupName/${local.name}"]
   }
 
   # A booting bot lists its peers to choose a nick slot. The action takes no
