@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.18.0
+
+Upgrading: the plan updates the ami-updater Lambda in place (code, environment, `log_group_retention_days`); adds versioning and SSE-S3 to the status assets bucket; and updates both status-page Lambdas' code and role policies in place (the `codedeploy deployment:*` resource goes). `/public` serves the old payload shape for up to 300 s after the apply.
+
+### Changed
+
+- keel `ami-updater` bumped from v0.4.0 to v0.5.0 and the status-page modules from v0.12.0 to v0.13.0, pinned by commit SHA with the tag in a trailing comment.
+- The account-identity data sources in `modules/compute` and `modules/status` are labeled `current`; no resource address changes.
+- `examples/minimal` pins like a root: `required_version = "~> 1.15"` and an exact `aws` version.
+
 ## v0.17.0
 
 Upgrading: the plan adds the `terminating` Auto Scaling lifecycle hook, removes `config/eggdrop-spot-drain`, updates the instance role policy (`builds/*`), updates `user_data` and `config/eggdrop.tcl` (triggering one make-before-break instance refresh), and updates the status-page modules to v0.12.0.

@@ -1,5 +1,5 @@
 data "aws_region" "current" {}
-data "aws_caller_identity" "default" {}
+data "aws_caller_identity" "current" {}
 
 resource "aws_ssm_parameter" "status_key" {
   name  = "/eggdrop/status-key"
@@ -15,12 +15,12 @@ locals {
   irc_server_addresses = [for server in var.irc_servers : "${server.host}:+${server.port}"]
 
   bot_bucket_arn    = "arn:aws:s3:::${var.bot_bucket}"
-  irc_log_group_arn = "arn:aws:logs:${data.aws_region.current.region}:${data.aws_caller_identity.default.account_id}:log-group:${var.irc_log_group}"
+  irc_log_group_arn = "arn:aws:logs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:log-group:${var.irc_log_group}"
 
   # Built from known parts, not aws_ssm_parameter.status_key.arn: the core
   # module counts on whether this policy is set, and a count cannot depend on
   # an attribute that is unknown until apply.
-  status_key_arn = "arn:aws:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.default.account_id}:parameter${aws_ssm_parameter.status_key.name}"
+  status_key_arn = "arn:aws:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:parameter${aws_ssm_parameter.status_key.name}"
 
   plugin_policy = {
     Version = "2012-10-17"
@@ -61,7 +61,7 @@ locals {
 }
 
 module "core" {
-  source = "git::https://github.com/kjiwa/terraform-aws-status-page.git//modules/status?ref=v0.12.0"
+  source = "git::https://github.com/kjiwa/terraform-aws-status-page.git//modules/status?ref=ed7d8cfb428b70b25d6a72e1049242415e07f2b9" # v0.13.0
 
   name_prefix      = "eggdrop"
   bucket_name      = "${replace(var.domain_name, ".", "-")}-status"
