@@ -112,7 +112,7 @@ run "instance_contract" {
   }
 
   assert {
-    condition     = aws_autoscaling_lifecycle_hook.launching.lifecycle_transition == "autoscaling:EC2_INSTANCE_LAUNCHING" && aws_autoscaling_lifecycle_hook.launching.default_result == "ABANDON" && aws_autoscaling_lifecycle_hook.launching.name == local.lifecycle_hook_name
+    condition     = aws_autoscaling_lifecycle_hook.launching.lifecycle_transition == "autoscaling:EC2_INSTANCE_LAUNCHING" && aws_autoscaling_lifecycle_hook.launching.default_result == "ABANDON" && aws_autoscaling_lifecycle_hook.launching.heartbeat_timeout == 900 && aws_autoscaling_lifecycle_hook.launching.name == local.lifecycle_hook_name
     error_message = "A launch waits for the bot to be ready, and an expired wait abandons the instance."
   }
 }

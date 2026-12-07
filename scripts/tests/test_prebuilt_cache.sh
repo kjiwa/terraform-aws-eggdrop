@@ -1,6 +1,7 @@
 #!/bin/sh
 # Tests for the prebuilt-binary cache in modules/compute/files/user_data.sh.tftpl:
-# cache hit, cache miss (bundle + upload), and corrupt-cache fallback.
+# cache hit, cache miss (bundle + upload), corrupt-cache fallback, and the
+# boot order both paths share.
 set -eu
 
 TESTS_DIR="$(
@@ -115,8 +116,9 @@ EGGDROP_BUILD_DIR="$WORK/build"
 EGGDROP_CACHE_DIR="$WORK/cache"
 EGGDROP_USER_DATA_LOG="$WORK/user-data.log"
 EGGDROP_RETRY_SLEEP_SECONDS=0
+EGGDROP_FSTAB="$WORK/fstab"
 EGGDROP_USER_DATA_SOURCED=1
-export EGGDROP_HOME_DIR EGGDROP_BUILD_DIR EGGDROP_CACHE_DIR EGGDROP_USER_DATA_LOG EGGDROP_RETRY_SLEEP_SECONDS EGGDROP_USER_DATA_SOURCED
+export EGGDROP_HOME_DIR EGGDROP_BUILD_DIR EGGDROP_CACHE_DIR EGGDROP_USER_DATA_LOG EGGDROP_RETRY_SLEEP_SECONDS EGGDROP_USER_DATA_SOURCED EGGDROP_FSTAB
 
 # shellcheck source=/dev/null
 . "$RENDERED"
@@ -148,5 +150,40 @@ assert_eq "rpm installed bundled tcl" "yes" "$(grep -q 'tcl-8.6.rpm' "$RPM_LOG" 
 printf 'not-a-gzip-tarball' >"$WORK/s3/$EXPECTED_KEY"
 assert_status "corrupt cache returns 1" 1 try_prebuilt_cache
 assert_eq "cache dir cleaned after corrupt tarball" "no" "$([ -d "$EGGDROP_CACHE_DIR" ] && echo yes || echo no)"
+
+# 4. Swap survives a reboot.
+# shellcheck disable=SC2329 # enable_swap invokes the stubs
+(
+  fallocate() { :; }
+  make_swap() { :; }
+  enable_swap
+) >/dev/null 2>&1
+assert_eq "swap file is listed in fstab" "/swapfile none swap sw 0 0" "$(cat "$EGGDROP_FSTAB" 2>/dev/null)"
+
+# 5. Every boot path has swap before the bot starts.
+readonly BOOT_LOG="$WORK/boot.log"
+# shellcheck disable=SC2329 # main invokes the stubs
+boot_steps() {
+  _boot_steps_hit="$1"
+  : >"$BOOT_LOG"
+  (
+    enable_swap() { echo swap >>"$BOOT_LOG"; }
+    install_build_tools() { :; }
+    fetch_tarball() { :; }
+    build_eggdrop() { :; }
+    save_prebuilt_cache() { :; }
+    fetch_config() { :; }
+    create_log_stream() { :; }
+    write_units() { :; }
+    enable_security_updates() { :; }
+    fetch_imds() { echo stub; }
+    try_prebuilt_cache() { return "$_boot_steps_hit"; }
+    systemctl() { [ "$1" != "enable" ] || echo start >>"$BOOT_LOG"; }
+    main
+  ) >/dev/null 2>&1
+  tr '\n' ' ' <"$BOOT_LOG"
+}
+assert_eq "cache hit boot enables swap, then starts" "swap start " "$(boot_steps 0)"
+assert_eq "cache miss boot enables swap, then starts" "swap start " "$(boot_steps 1)"
 
 finish
