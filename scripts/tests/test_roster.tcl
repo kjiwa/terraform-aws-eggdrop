@@ -1,6 +1,6 @@
 # Runs the rendered eggdrop.tcl in a child interpreter with Eggdrop's commands
 # stubbed, and checks the flag grants, the member sweep, channel settings, ban
-# lifting and reset.
+# lifting, private channels (modes, invites, expulsion) and reset.
 # Usage: tclsh test_roster.tcl DIR   (DIR holds roster.tcl)
 
 set dir [lindex $argv 0]
@@ -23,32 +23,56 @@ proc boot {} {
     set chancalls {}
     set killed {}
     set pushed {}
-    set memberhandles {opnick bob voicenick carol voicednick carol oppednick bob strangernick *}
-    set memberflags {bob {o a} carol {g v}}
+    set memberhandles {opnick bob voicenick carol voicednick carol oppednick bob strangernick * ownernick alice peernick peers listednick bob}
+    set memberflags {{bob #guarded} {o a} {bob #plain} {o a} {carol #plain} {g v} {carol #secret} {g v} {alice #guarded} {o a f m} {alice #secret} {o a f m} {peers #guarded} {o a f m} {peers #plain} {o a f m} {peers #secret} {o a f m}}
+    set members {#plain {opnick voicenick voicednick oppednick strangernick} #secret {ownernick voicenick peernick strangernick listednick}}
     proc chanlist {channel} {
-      if {$channel eq "#plain"} {return {opnick voicenick voicednick oppednick strangernick}}
+      if {[dict exists $::members $channel]} {return [dict get $::members $channel]}
       return {}
     }
-    proc isop {nick channel} {expr {$nick eq "oppednick"}}
+    proc isop {nick channel} {expr {$nick eq "oppednick" || $channel eq "#secret"}}
     proc isvoice {nick channel} {expr {$nick eq "voicednick"}}
     proc nick2hand {nick channel} {dict get $::memberhandles $nick}
     proc matchattr {handle flags channel} {
-      if {![dict exists $::memberflags $handle]} {return 0}
-      expr {[string index $flags 1] in [dict get $::memberflags $handle]}
+      set key [list $handle $channel]
+      if {![dict exists $::memberflags $key]} {return 0}
+      expr {[string index $flags 1] in [dict get $::memberflags $key]}
     }
+    set hosts {alice *!*alice@host.example bob {*!*bob@host.example *!*bob@other.example} carol *!*carol@host.example peers {*!*@2001:db8:1:1:* *!*@2001:db8:1:2:*}}
+    proc userlist {args} {dict keys $::hosts}
+    proc getuser {handle type} {dict get $::hosts $handle}
+    proc validuser {handle} {dict exists $::hosts $handle}
+    proc getchanhost {nick channel} {return "u@$nick.example"}
+    proc isbotnick {nick} {expr {$nick eq "bot"}}
+    set botnick bot
+    set invitelist {#secret {{*!*@stale.example setter 0 0 0}} #plain {{*!*@stale2.example setter 0 0 0}}}
+    proc chaninvites {channel} {dict get $::invitelist $channel}
+    set invited {}
+    set uninvited {}
+    proc newchaninvite {args} {lappend ::invited $args}
+    proc killchaninvite {channel mask} {lappend ::uninvited [list $channel $mask]}
+    set banned {}
+    set kicked {}
+    proc newchanban {args} {lappend ::banned $args}
+    proc putkick {channel nick reason} {lappend ::kicked [list $channel $nick $reason]}
+    proc setudef {args} {}
+    set chanmodes eIb,k,l,imnpstS
+    proc isupport {cmd key} {return $::chanmodes}
+    set logged {}
+    proc putlog {text} {lappend ::logged $text}
+    set opped 1
     proc pushmode {channel mode nick} {lappend ::pushed [list $channel $mode $nick]}
     set sent {}
     set reloads 0
-    set bans {#guarded {{*!*@a.example setter 0 0 0} {*!*@b.example setter 0 0 0}} #plain {{*!*@c.example setter 0 0 0}}}
+    set bans {#guarded {{*!*@a.example setter 0 0 0} {*!*@b.example setter 0 0 0}} #plain {{*!*@c.example setter 0 0 0}} #secret {}}
     proc bind {type flags mask proc} {lappend ::binds [list $type $flags $mask $proc]}
     proc binds {type} {return {}}
     proc unbind {args} {}
-    proc userlist {args} {return {}}
     proc deluser {handle} {}
     proc adduser {args} {}
     proc setuser {args} {}
     proc chattr {handle flags channel} {lappend ::chattrs [list $handle $flags $channel]}
-    set chansettings {#guarded {protectops 1 bitch 1 revenge 1} #plain {protectops 0 bitch 0 revenge 0}}
+    set chansettings {#guarded {protectops 1 bitch 1 revenge 1 private 0 ban-time 120} #plain {protectops 0 bitch 0 revenge 0 private 0 ban-time 120} #secret {protectops 1 bitch 1 revenge 1 private 1 ban-time 120}}
     proc channel {args} {
       if {[lindex $args 0] eq "get"} {
         return [dict get $::chansettings [lindex $args 1] [lindex $args 2]]
@@ -56,8 +80,8 @@ proc boot {} {
       lappend ::chancalls $args
     }
     proc botonchan {channel} {return 1}
-    proc botisop {channel} {return 1}
-    proc channels {} {return {#guarded #plain}}
+    proc botisop {channel} {return $::opped}
+    proc channels {} {return {#guarded #plain #secret}}
     proc utimer {args} {return t1}
     proc banlist {channel} {dict get $::bans $channel}
     proc killchanban {channel mask} {lappend ::killed [list $channel $mask]}
@@ -94,7 +118,7 @@ foreach proc [handlers $i evnt userfile-loaded] {
 
 set grants [$i eval {set chattrs}]
 check "peers are friends, masters and ops in every channel" \
-  {{peers |+fmao #guarded} {peers |+fmao #plain}} \
+  {{peers |+fmao #guarded} {peers |+fmao #plain} {peers |+fmao #secret}} \
   [lsearch -all -inline -index 0 $grants peers]
 check "the owner is +fmao in a channel that lists it" 1 \
   [expr {[lsearch -exact $grants {alice |+fmao #guarded}] >= 0}]
@@ -105,7 +129,7 @@ check "a user is +ao, without friend or master" \
   [lsearch -all -inline -index 0 $grants bob]
 
 check "a voice is +gv, without op" \
-  {{carol |+gv #plain}} \
+  {{carol |+gv #plain} {carol |+gv #secret}} \
   [lsearch -all -inline -index 0 $grants carol]
 
 $i eval eggdrop_grant_members
@@ -117,9 +141,11 @@ check "a userfile load schedules the sweep" 1 \
 
 set chancalls [$i eval {set chancalls}]
 check "a userfile load applies a toggled channel's settings" 1 \
-  [expr {[lsearch -exact $chancalls {set #guarded +protectops +bitch +revenge revenge-mode 3 ban-time 120}] >= 0}]
+  [expr {[lsearch -exact $chancalls {set #guarded +protectops +bitch +revenge -private chanmode +nt revenge-mode 3 ban-time 120}] >= 0}]
 check "a userfile load applies a default channel's settings" 1 \
-  [expr {[lsearch -exact $chancalls {set #plain +protectops -bitch -revenge revenge-mode 3 ban-time 120}] >= 0}]
+  [expr {[lsearch -exact $chancalls {set #plain +protectops -bitch -revenge -private chanmode +nt revenge-mode 3 ban-time 120}] >= 0}]
+check "a private channel is secret and invite-only" 1 \
+  [expr {[lsearch -exact $chancalls {set #secret +protectops +bitch +revenge +private chanmode +ntsi revenge-mode 3 ban-time 120}] >= 0}]
 
 check "a snapshot lists the settings enabled on a channel" \
   {{"name":"","joined":true,"opped":true,"settings":["protectops","bitch","revenge"]}} \
@@ -127,10 +153,83 @@ check "a snapshot lists the settings enabled on a channel" \
 check "a snapshot lists none for a channel with all disabled" \
   {{"name":"","joined":true,"opped":true,"settings":[]}} \
   [$i eval {eggdrop_channel_json #plain 0}]
+check "a snapshot lists a private channel's setting" \
+  {{"name":"","joined":true,"opped":true,"settings":["protectops","bitch","revenge","private"]}} \
+  [$i eval {eggdrop_channel_json #secret 0}]
+
+proc join_as {i nick uhost handle channel} {
+  $i eval {set banned {}; set kicked {}}
+  foreach proc [handlers $i join *] {
+    $i eval [list $proc $nick $uhost $handle $channel]
+  }
+  return [list [$i eval {set banned}] [$i eval {set kicked}]]
+}
+
+check "a join handler is bound for every channel" 1 [llength [handlers $i join *]]
+set stranger [join_as $i badnick u@bad.example * #secret]
+check "a stranger joining a private channel is banned by ident and host" \
+  {{{#secret} *!u@bad.example bot {private channel} 120}} [lindex $stranger 0]
+check "a stranger joining a private channel is kicked" \
+  {{{#secret} badnick {private channel}}} [lindex $stranger 1]
+check "a user listed only elsewhere is expelled from a private channel" 1 \
+  [llength [lindex [join_as $i bobnick u@host.example bob #secret] 1]]
+foreach {who nick handle} {owner ownernick alice voice voicenick carol peer peernick peers} {
+  check "the $who joining a private channel is left alone" {{} {}} \
+    [join_as $i $nick u@x.example $handle #secret]
+}
+check "a member whose host is not yet known is left alone" {{} {}} \
+  [join_as $i badnick {} * #secret]
+check "a member whose host has no ident or no host is left alone" {{} {}} \
+  [join_as $i badnick @bad.example * #secret]
+$i eval {set opped 0}
+check "a join while the bot is not opped is left to the sweep" {{} {}} \
+  [join_as $i badnick u@bad.example * #secret]
+$i eval {set opped 1}
+check "the bot joining a private channel is left alone" {{} {}} \
+  [join_as $i bot u@x.example * #secret]
+check "a stranger joining a public channel is left alone" {{} {}} \
+  [join_as $i badnick u@bad.example * #plain]
+$i eval {proc validuser {handle} {return 0}}
+check "nobody is expelled while the roster is not loaded" {{} {}} \
+  [join_as $i badnick u@bad.example * #secret]
+$i eval {proc validuser {handle} {dict exists $::hosts $handle}}
+
+proc sweep {i} {
+  $i eval {set banned {}; set kicked {}}
+  foreach proc [handlers $i time "* * * * *"] {
+    if {$proc eq "eggdrop_expel_sweep"} {
+      $i eval [list $proc 0 0 0 0 0]
+    }
+  }
+  return [lsort [lmap kick [$i eval {set kicked}] {lrange $kick 0 1}]]
+}
+check "the sweep expels strangers and unlisted users in a private channel only" \
+  {{{#secret} listednick} {{#secret} strangernick}} [sweep $i]
+$i eval {set opped 0}
+check "the sweep does nothing while the bot is not opped" {} [sweep $i]
+$i eval {set opped 1}
 
 check "every ban is lifted on a userfile load" \
   [lsort [list {{#guarded} *!*@a.example} {{#guarded} *!*@b.example} {{#plain} *!*@c.example}]] \
   [lsort [$i eval {set killed}]]
+
+check "invites are set after the roster, so the flags they read exist" 1 \
+  [expr {[lsearch -exact [handlers $i evnt userfile-loaded] eggdrop_load_users] < [lsearch -exact [handlers $i evnt userfile-loaded] eggdrop_set_invites]}]
+$i eval {set chanmodes b,k,l,imnpst; set chancalls {}}
+$i eval {eggdrop_set_channels test}
+check "without invite lists a private channel is +s only" 1 \
+  [expr {[lsearch -exact [$i eval {set chancalls}] {set #secret +protectops +bitch +revenge +private chanmode +nts revenge-mode 3 ban-time 120}] >= 0}]
+check "a server without invite lists is logged" 1 [llength [$i eval {set logged}]]
+check "a new CHANMODES re-applies the settings" 1 [llength [handlers $i isupport CHANMODES]]
+$i eval {set chanmodes eIb,k,l,imnpstS}
+
+check "a private channel's old invites are removed" {{{#secret} *!*@stale.example}} \
+  [$i eval {set uninvited}]
+check "a private channel invites the masks of its ops, voices and peers, and nobody else" \
+  [lsort {{{#secret} *!*@2001:db8:1:1:*} {{#secret} *!*@2001:db8:1:2:*} {{#secret} *!*alice@host.example} {{#secret} *!*carol@host.example}}] \
+  [lsort [lmap invite [$i eval {set invited}] {list [lindex $invite 0] [lindex $invite 1]}]]
+check "every invite is permanent and sticky" {{0 sticky}} \
+  [lsort -unique [lmap invite [$i eval {set invited}] {list [lindex $invite 4] [lindex $invite 5]}]]
 
 proc reset {i handle} {
   $i eval {set reloads 0; set sent {}}

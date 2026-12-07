@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.19.0
+
+Upgrading: the plan changes `config/eggdrop.tcl` and the keel `ami-updater` source ref, whose module has no change between v0.5.0 and v0.9.0. No instance is replaced: running bots reload the roster in place within a minute.
+
+### Added
+
+- `channels.<name>.private` (default `false`): the channel is secret and invite-only (`+ntsi`, or `+nts` on a server without `I` in `CHANMODES`), invites the masks of its ops, voices and the bots, and bans by ident and host and kicks anyone else present, on join and each minute while the bot is opped. The snapshot lists the setting.
+
+### Changed
+
+- `chanmode` is set with the other channel settings on every roster load instead of by `channel add`, so a roster change reaches a running bot.
+- keel `ami-updater` bumped from v0.5.0 to v0.9.0 (v0.6.0 to v0.9.0 only add modules).
+
 ## v0.18.0
 
 Upgrading: the plan updates the ami-updater Lambda in place (code, environment, `log_group_retention_days`); adds versioning and SSE-S3 to the status assets bucket; and updates both status-page Lambdas' code and role policies in place (the `codedeploy deployment:*` resource goes). `/public` serves the old payload shape for up to 300 s after the apply.

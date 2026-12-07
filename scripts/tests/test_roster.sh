@@ -23,9 +23,9 @@ output "roster" {
     owner            = "alice"
     users            = { alice = ["*!*alice@host.example"], bob = ["*!*bob@host.example", "*!*bob@other.example"], carol = ["*!*carol@host.example"] }
     peer_masks       = ["*!*@2001:db8:1:1:*", "*!*@2001:db8:1:2:*"]
-    channels         = { "#guarded" = { ops = ["alice", "bob"], voices = [], bitch = true, revenge = true }, "#plain" = { ops = ["bob"], voices = ["carol"], bitch = false, revenge = false } }
-    channel_ops      = [{ channel = "#guarded", handle = "alice" }, { channel = "#guarded", handle = "bob" }, { channel = "#plain", handle = "bob" }]
-    channel_voices   = [{ channel = "#plain", handle = "carol" }]
+    channels         = { "#guarded" = { ops = ["alice", "bob"], voices = [], bitch = true, revenge = true, private = false }, "#plain" = { ops = ["bob"], voices = ["carol"], bitch = false, revenge = false, private = false }, "#secret" = { ops = ["alice"], voices = ["carol"], bitch = true, revenge = true, private = true } }
+    channel_ops      = [{ channel = "#guarded", handle = "alice" }, { channel = "#guarded", handle = "bob" }, { channel = "#plain", handle = "bob" }, { channel = "#secret", handle = "alice" }]
+    channel_voices   = [{ channel = "#plain", handle = "carol" }, { channel = "#secret", handle = "carol" }]
   })
 }
 HCL

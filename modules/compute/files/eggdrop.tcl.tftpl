@@ -136,20 +136,99 @@ proc eggdrop_clear_bans {type} {
 }
 bind evnt - userfile-loaded eggdrop_clear_bans
 
+setudef flag private
+
 %{ for channel in keys(channels) ~}
-channel add ${channel} {
-  chanmode "+nt"
-}
+channel add ${channel}
 %{ endfor ~}
+
+# +s and +i keep a private channel out of LIST, WHOIS and JOIN. +i needs the
+# server's +I list, which CHANMODES advertises as a list mode; without it the
+# invites would never be set and nobody could join, so the channel is +s only
+# and the expulsion below does the keeping out.
+proc eggdrop_private_mode {} {
+  set modes [lindex [split [isupport get CHANMODES] ,] 0]
+  if {[string first I $modes] >= 0} {
+    return +ntsi
+  }
+  putlog "server lacks invite lists: private channels are +s only"
+  return +nts
+}
 
 # A rehash re-reads the channel file after this script is sourced and restores
 # the settings it held before, so they are applied once that read is done.
 proc eggdrop_set_channels {type} {
 %{ for channel, settings in channels ~}
-  channel set ${channel} +protectops ${settings.bitch ? "+" : "-"}bitch ${settings.revenge ? "+" : "-"}revenge revenge-mode 3 ban-time 120
+  channel set ${channel} +protectops ${settings.bitch ? "+" : "-"}bitch ${settings.revenge ? "+" : "-"}revenge ${settings.private ? "+" : "-"}private chanmode ${settings.private ? "[eggdrop_private_mode]" : "+nt"} revenge-mode 3 ban-time 120
 %{ endfor ~}
 }
 bind evnt - userfile-loaded eggdrop_set_channels
+
+# A new server may advertise other modes, and the value is stored only after
+# this bind returns, so the settings are applied a second later.
+proc eggdrop_isupport_chanmodes {key isset value} {
+  utimer 1 [list eggdrop_set_channels isupport]
+  return 0
+}
+bind isupport - CHANMODES eggdrop_isupport_chanmodes
+
+# The server enforces +i against the invite list, which Eggdrop keeps as +I
+# masks. A private channel admits exactly the masks of the handles that hold
+# ops or voice there, the peers included, so the mask list is the roster's.
+# Sticky keeps each invite active while the channel is +i.
+proc eggdrop_set_invites {type} {
+  foreach channel [channels] {
+    if {![channel get $channel private]} {
+      continue
+    }
+    foreach invite [chaninvites $channel] {
+      killchaninvite $channel [lindex $invite 0]
+    }
+    foreach handle [userlist] {
+      if {![matchattr $handle |o $channel] && ![matchattr $handle |v $channel]} {
+        continue
+      }
+      foreach mask [getuser $handle HOSTS] {
+        newchaninvite $channel $mask $::botnick "private channel" 0 sticky
+      }
+    }
+  }
+}
+bind evnt - userfile-loaded eggdrop_set_invites
+
+# Anyone in a private channel who is not an op, a voice or a peer is banned by
+# ident and host and kicked: +i keeps strangers out, and this removes one who
+# got in before the mode was set or while the bot was not opped. Nothing is
+# expelled while the roster is empty, so a failed load cannot empty the channel,
+# nor while a member's host is unknown, which an empty ban mask would match for
+# everyone. The ban is not the whole host, so a stranger sharing a NAT with a
+# listed user cannot lock that user out.
+proc eggdrop_expel {nick uhost handle channel} {
+  if {![channel get $channel private] || [isbotnick $nick] || ![validuser peers] || ![botisop $channel]} {
+    return
+  }
+  if {![string match *?@?* $uhost]} {
+    return
+  }
+  if {[matchattr $handle |o $channel] || [matchattr $handle |v $channel]} {
+    return
+  }
+  newchanban $channel "*!$uhost" $::botnick "private channel" [channel get $channel ban-time]
+  putkick $channel $nick "private channel"
+}
+bind join - * eggdrop_expel
+
+proc eggdrop_expel_sweep {minute hour day month year} {
+  foreach channel [channels] {
+    if {![botisop $channel] || ![channel get $channel private]} {
+      continue
+    }
+    foreach nick [chanlist $channel] {
+      eggdrop_expel $nick [getchanhost $nick $channel] [nick2hand $nick $channel] $channel
+    }
+  }
+}
+bind time - "* * * * *" eggdrop_expel_sweep
 
 # server-online holds the time of the server's welcome, and 0 while
 # disconnected. A connected bot publishes SiteUp 1 and a disconnected one
@@ -198,7 +277,7 @@ proc eggdrop_channel_json {channel with_members} {
   set joined [botonchan $channel]
   set opped [expr {$joined && [botisop $channel]}]
   set settings {}
-  foreach setting {protectops bitch revenge} {
+  foreach setting {protectops bitch revenge private} {
     if {[channel get $channel $setting]} {
       lappend settings "\"$setting\""
     }
