@@ -389,7 +389,7 @@ run "peers_op_each_other" {
   }
 
   assert {
-    condition     = strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "proc eggdrop_grant_members") && strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "bind evnt - userfile-loaded eggdrop_schedule_grant_members")
+    condition     = strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "proc eggdrop_grant_members") && strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "bind evnt - userfile-loaded eggdrop_userfile_loaded")
     error_message = "A roster reload must op or voice members who now match."
   }
 }

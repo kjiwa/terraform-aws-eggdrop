@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.19.1
+
+Upgrading: the plan changes `config/eggdrop.tcl` and no instance; running bots reload the roster in place within a minute. A running bot rolled back to v0.19.0 keeps the new handler and logs a Tcl error on each load until its instance is replaced.
+
+### Fixed
+
+- A `private` channel's invites were missing after the first roster load with `private` set and on a fresh instance, and a roster change reached the `+I` list one load late. Eggdrop runs the handlers of one event newest first; the steps of a roster load now run from a single handler, in order.
+
 ## v0.19.0
 
 Upgrading: the plan changes `config/eggdrop.tcl` and the keel `ami-updater` source ref, whose module has no change between v0.5.0 and v0.9.0. No instance is replaced: running bots reload the roster in place within a minute.
