@@ -2,7 +2,7 @@
 
 ## v0.19.1
 
-Upgrading: none.
+Upgrading: the plan changes `config/eggdrop.tcl` and no instance; running bots reload the roster in place within a minute. A running bot rolled back to v0.19.0 keeps the new handler and logs a Tcl error on each load until its instance is replaced.
 
 ### Fixed
 

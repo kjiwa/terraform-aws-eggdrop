@@ -235,12 +235,18 @@ foreach eggdrop_bind [binds userfile-loaded] {
 unset -nocomplain eggdrop_bind eggdrop_type eggdrop_flags eggdrop_mask eggdrop_hits eggdrop_proc
 
 proc eggdrop_userfile_loaded {type} {
-  eggdrop_load_users
-  eggdrop_prune_channels
-  eggdrop_clear_bans
-  eggdrop_set_channels
-  eggdrop_set_invites
-  eggdrop_schedule_grant_members
+  foreach step {
+    eggdrop_load_users
+    eggdrop_prune_channels
+    eggdrop_clear_bans
+    eggdrop_set_channels
+    eggdrop_set_invites
+    eggdrop_schedule_grant_members
+  } {
+    if {[catch {$step} error]} {
+      putlog "$step failed: $error"
+    }
+  }
 }
 bind evnt - userfile-loaded eggdrop_userfile_loaded
 

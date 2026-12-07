@@ -299,6 +299,14 @@ check "reset from the owner reloads and sends one notice" {1 1} [reset $i alice]
 check "the notice goes to the sender" 1 \
   [string match "NOTICE bot :*" [lindex [$i eval {set sent}] 0]]
 
+set broken [boot]
+$broken eval {proc eggdrop_prune_channels {} {error boom}}
+$broken eval {eggdrop_userfile_loaded userfile-loaded}
+check "a failing load step does not stop the later ones" 1 \
+  [expr {[llength [$broken eval {set invited}]] > 0}]
+check "a failing load step is logged" {{eggdrop_prune_channels failed: boom}} \
+  [$broken eval {set logged}]
+
 if {$failures > 0} {
   exit 1
 }
