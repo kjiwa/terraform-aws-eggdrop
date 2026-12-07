@@ -284,8 +284,8 @@ run "private_channel" {
   }
 
   assert {
-    condition     = strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "channel set #hidden +protectops -bitch -revenge +private chanmode +ntsi revenge-mode 3 ban-time 120")
-    error_message = "A private channel must be set secret and invite-only."
+    condition     = strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "channel set #hidden +protectops -bitch -revenge +private chanmode [eggdrop_private_mode] revenge-mode 3 ban-time 120")
+    error_message = "A private channel must take its mode from what the server advertises."
   }
 
   assert {

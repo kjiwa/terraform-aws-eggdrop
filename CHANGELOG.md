@@ -6,7 +6,7 @@ Upgrading: the plan changes `config/eggdrop.tcl` and the keel `ami-updater` sour
 
 ### Added
 
-- `channels.<name>.private` (default `false`): the channel is secret and invite-only (`+ntsi`), invites the masks of its ops, voices and the bots, and bans by ident and host and kicks anyone else present, on join and each minute while the bot is opped. The snapshot lists the setting.
+- `channels.<name>.private` (default `false`): the channel is secret and invite-only (`+ntsi`, or `+nts` on a server without `I` in `CHANMODES`), invites the masks of its ops, voices and the bots, and bans by ident and host and kicks anyone else present, on join and each minute while the bot is opped. The snapshot lists the setting.
 
 ### Changed
 

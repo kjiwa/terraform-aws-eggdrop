@@ -142,15 +142,35 @@ setudef flag private
 channel add ${channel}
 %{ endfor ~}
 
+# +s and +i keep a private channel out of LIST, WHOIS and JOIN. +i needs the
+# server's +I list, which CHANMODES advertises as a list mode; without it the
+# invites would never be set and nobody could join, so the channel is +s only
+# and the expulsion below does the keeping out.
+proc eggdrop_private_mode {} {
+  set modes [lindex [split [isupport get CHANMODES] ,] 0]
+  if {[string first I $modes] >= 0} {
+    return +ntsi
+  }
+  putlog "server lacks invite lists: private channels are +s only"
+  return +nts
+}
+
 # A rehash re-reads the channel file after this script is sourced and restores
 # the settings it held before, so they are applied once that read is done.
-# +s and +i keep a private channel out of LIST, WHOIS and JOIN.
 proc eggdrop_set_channels {type} {
 %{ for channel, settings in channels ~}
-  channel set ${channel} +protectops ${settings.bitch ? "+" : "-"}bitch ${settings.revenge ? "+" : "-"}revenge ${settings.private ? "+" : "-"}private chanmode ${settings.private ? "+ntsi" : "+nt"} revenge-mode 3 ban-time 120
+  channel set ${channel} +protectops ${settings.bitch ? "+" : "-"}bitch ${settings.revenge ? "+" : "-"}revenge ${settings.private ? "+" : "-"}private chanmode ${settings.private ? "[eggdrop_private_mode]" : "+nt"} revenge-mode 3 ban-time 120
 %{ endfor ~}
 }
 bind evnt - userfile-loaded eggdrop_set_channels
+
+# A new server may advertise other modes, and the value is stored only after
+# this bind returns, so the settings are applied a second later.
+proc eggdrop_isupport_chanmodes {key isset value} {
+  utimer 1 [list eggdrop_set_channels isupport]
+  return 0
+}
+bind isupport - CHANMODES eggdrop_isupport_chanmodes
 
 # The server enforces +i against the invite list, which Eggdrop keeps as +I
 # masks. A private channel admits exactly the masks of the handles that hold

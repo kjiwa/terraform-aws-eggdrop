@@ -56,6 +56,10 @@ proc boot {} {
     proc newchanban {args} {lappend ::banned $args}
     proc putkick {channel nick reason} {lappend ::kicked [list $channel $nick $reason]}
     proc setudef {args} {}
+    set chanmodes eIb,k,l,imnpstS
+    proc isupport {cmd key} {return $::chanmodes}
+    set logged {}
+    proc putlog {text} {lappend ::logged $text}
     set opped 1
     proc pushmode {channel mode nick} {lappend ::pushed [list $channel $mode $nick]}
     set sent {}
@@ -211,6 +215,14 @@ check "every ban is lifted on a userfile load" \
 
 check "invites are set after the roster, so the flags they read exist" 1 \
   [expr {[lsearch -exact [handlers $i evnt userfile-loaded] eggdrop_load_users] < [lsearch -exact [handlers $i evnt userfile-loaded] eggdrop_set_invites]}]
+$i eval {set chanmodes b,k,l,imnpst; set chancalls {}}
+$i eval {eggdrop_set_channels test}
+check "without invite lists a private channel is +s only" 1 \
+  [expr {[lsearch -exact [$i eval {set chancalls}] {set #secret +protectops +bitch +revenge +private chanmode +nts revenge-mode 3 ban-time 120}] >= 0}]
+check "a server without invite lists is logged" 1 [llength [$i eval {set logged}]]
+check "a new CHANMODES re-applies the settings" 1 [llength [handlers $i isupport CHANMODES]]
+$i eval {set chanmodes eIb,k,l,imnpstS}
+
 check "a private channel's old invites are removed" {{{#secret} *!*@stale.example}} \
   [$i eval {set uninvited}]
 check "a private channel invites the masks of its ops, voices and peers, and nobody else" \
