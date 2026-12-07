@@ -2,11 +2,11 @@
 
 ## v0.19.0
 
-Upgrading: the plan changes `config/eggdrop.tcl` and the keel `ami-updater` source ref; the ami-updater plan shows no change. No instance is replaced: running bots reload the roster in place within a minute.
+Upgrading: the plan changes `config/eggdrop.tcl` and the keel `ami-updater` source ref, whose module has no change between v0.5.0 and v0.9.0. No instance is replaced: running bots reload the roster in place within a minute.
 
 ### Added
 
-- `channels.<name>.private` (default `false`): the channel is secret and invite-only (`+ntsi`), invites the masks of its ops, voices and the bots, and bans by host and kicks anyone else present, on join and each minute while the bot is opped. The snapshot lists the setting.
+- `channels.<name>.private` (default `false`): the channel is secret and invite-only (`+ntsi`), invites the masks of its ops, voices and the bots, and bans by ident and host and kicks anyone else present, on join and each minute while the bot is opped. The snapshot lists the setting.
 
 ### Changed
 

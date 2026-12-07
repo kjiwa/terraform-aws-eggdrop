@@ -163,8 +163,8 @@ proc join_as {i nick uhost handle channel} {
 
 check "a join handler is bound for every channel" 1 [llength [handlers $i join *]]
 set stranger [join_as $i badnick u@bad.example * #secret]
-check "a stranger joining a private channel is banned by host" \
-  {{{#secret} *!*@bad.example bot {private channel} 120}} [lindex $stranger 0]
+check "a stranger joining a private channel is banned by ident and host" \
+  {{{#secret} *!u@bad.example bot {private channel} 120}} [lindex $stranger 0]
 check "a stranger joining a private channel is kicked" \
   {{{#secret} badnick {private channel}}} [lindex $stranger 1]
 check "a user listed only elsewhere is expelled from a private channel" 1 \
@@ -173,6 +173,14 @@ foreach {who nick handle} {owner ownernick alice voice voicenick carol peer peer
   check "the $who joining a private channel is left alone" {{} {}} \
     [join_as $i $nick u@x.example $handle #secret]
 }
+check "a member whose host is not yet known is left alone" {{} {}} \
+  [join_as $i badnick {} * #secret]
+check "a member whose host has no ident or no host is left alone" {{} {}} \
+  [join_as $i badnick @bad.example * #secret]
+$i eval {set opped 0}
+check "a join while the bot is not opped is left to the sweep" {{} {}} \
+  [join_as $i badnick u@bad.example * #secret]
+$i eval {set opped 1}
 check "the bot joining a private channel is left alone" {{} {}} \
   [join_as $i bot u@x.example * #secret]
 check "a stranger joining a public channel is left alone" {{} {}} \

@@ -177,17 +177,23 @@ proc eggdrop_set_invites {type} {
 bind evnt - userfile-loaded eggdrop_set_invites
 
 # Anyone in a private channel who is not an op, a voice or a peer is banned by
-# host and kicked: +i keeps strangers out, and this removes one who got in
-# before the mode was set or while the bot was not opped. Nothing is expelled
-# while the roster is empty, so a failed load cannot empty the channel.
+# ident and host and kicked: +i keeps strangers out, and this removes one who
+# got in before the mode was set or while the bot was not opped. Nothing is
+# expelled while the roster is empty, so a failed load cannot empty the channel,
+# nor while a member's host is unknown, which an empty ban mask would match for
+# everyone. The ban is not the whole host, so a stranger sharing a NAT with a
+# listed user cannot lock that user out.
 proc eggdrop_expel {nick uhost handle channel} {
-  if {![channel get $channel private] || [isbotnick $nick] || ![validuser peers]} {
+  if {![channel get $channel private] || [isbotnick $nick] || ![validuser peers] || ![botisop $channel]} {
+    return
+  }
+  if {![string match *?@?* $uhost]} {
     return
   }
   if {[matchattr $handle |o $channel] || [matchattr $handle |v $channel]} {
     return
   }
-  newchanban $channel "*!*@[lindex [split $uhost @] end]" $::botnick "private channel" [channel get $channel ban-time]
+  newchanban $channel "*!$uhost" $::botnick "private channel" [channel get $channel ban-time]
   putkick $channel $nick "private channel"
 }
 bind join - * eggdrop_expel
