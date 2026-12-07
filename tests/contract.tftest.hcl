@@ -398,6 +398,22 @@ run "owner_cannot_be_only_a_voice" {
   expect_failures = [var.channels]
 }
 
+run "channel_may_be_private" {
+  command = plan
+  providers = {
+    aws           = aws
+    aws.us_east_1 = aws.us_east_1
+  }
+  variables {
+    channels = { "#example" = { ops = ["alice"], private = true } }
+  }
+
+  assert {
+    condition     = output.asg_name == "eggdrop"
+    error_message = "A private channel must plan."
+  }
+}
+
 run "channel_voices_may_be_omitted" {
   command = plan
   providers = {

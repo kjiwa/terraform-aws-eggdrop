@@ -277,6 +277,28 @@ run "roster_changes_do_not_replace_the_instance" {
   }
 }
 
+run "private_channel" {
+  command = plan
+  variables {
+    channels = { "#open" = { ops = ["alice"], voices = [] }, "#hidden" = { ops = ["alice"], voices = ["carol"], private = true } }
+  }
+
+  assert {
+    condition     = strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "channel set #hidden +protectops -bitch -revenge +private chanmode +ntsi revenge-mode 3 ban-time 120")
+    error_message = "A private channel must be set secret and invite-only."
+  }
+
+  assert {
+    condition     = strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "channel set #open +protectops -bitch -revenge -private chanmode +nt revenge-mode 3 ban-time 120")
+    error_message = "A channel that is not private keeps +nt and clears the private flag."
+  }
+
+  assert {
+    condition     = !contains(keys(local.boot_files), "config/eggdrop.tcl") && !strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "+ntsi")
+    error_message = "Privacy lives in the roster file, so toggling it never replaces an instance."
+  }
+}
+
 run "rendered_config" {
   command = plan
 
@@ -603,8 +625,8 @@ run "snapshot_compares_stable_fields_and_sends_the_full_body" {
   }
 
   assert {
-    condition     = strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "foreach setting {protectops bitch revenge} {") && strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "[channel get $channel $setting]")
-    error_message = "Each channel's snapshot entry must list its enabled protectops, bitch and revenge settings."
+    condition     = strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "foreach setting {protectops bitch revenge private} {") && strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "[channel get $channel $setting]")
+    error_message = "Each channel's snapshot entry must list its enabled protectops, bitch, revenge and private settings."
   }
 
   assert {

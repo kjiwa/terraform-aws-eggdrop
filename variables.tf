@@ -106,12 +106,13 @@ variable "users" {
 }
 
 variable "channels" {
-  description = "Channels the bot joins, keyed by name. ops lists the handles in users that the bot ops on join in that channel. voices lists the handles the bot voices on join, and re-voices if a non-master devoices them. Every channel is joined, and the bots op each other and the listed users there. bitch deops anyone opped without being listed, unless a bot or the owner opped them. revenge punishes whoever deops or kicks a listed op, short of the owner and the bots: it deops, removes their ops, kicks and bans for 120 minutes."
+  description = "Channels the bot joins, keyed by name. ops lists the handles in users that the bot ops on join in that channel. voices lists the handles the bot voices on join, and re-voices if a non-master devoices them. Every channel is joined, and the bots op each other and the listed users there. bitch deops anyone opped without being listed, unless a bot or the owner opped them. revenge punishes whoever deops or kicks a listed op, short of the owner and the bots: it deops, removes their ops, kicks and bans for 120 minutes. private makes the channel secret and invite-only (+si) and invites only the masks of its ops, voices and the bots; anyone else who is present is banned by host and kicked."
   type = map(object({
     ops     = optional(list(string), [])
     voices  = optional(list(string), [])
     bitch   = optional(bool, false)
     revenge = optional(bool, false)
+    private = optional(bool, false)
   }))
 
   validation {

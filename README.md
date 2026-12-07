@@ -79,12 +79,13 @@ Ident proves nothing, so trust follows the host part: a mask is only as narrow a
 | `chattr h \|+ao #c` | `ops` | Flags are per channel; no user holds a global flag. |
 | `chattr h \|+gv #c` | `voices` | `g` voices on join and re-voices after a devoice by a non-master. |
 | Owner | `owner` | `\|+fmao` in the channels that list it, never `+n`. |
-| `channel add` | `channels` keys | Each channel is added with `chanmode "+nt"`. |
+| `channel add` | `channels` keys | Each channel is added, and its `chanmode` is set from `private` on every roster load. |
 | `chanset +bitch`, `+revenge` | `bitch`, `revenge` | Booleans per channel, both `false` by default. |
+| `chanmode +ntsi`, `+I`, `chanset +private` | `private` | Boolean per channel, `false` by default; see [Private channels](#private-channels). |
 | `chanset +protectops` | Always on | A deopped listed op is re-opped. |
 | `revenge-mode 3` | Fixed | Revenge deops, removes ops, kicks and bans. |
 | `ban-time 120` | Fixed | Matches the lifetime of a revenge ban. |
-| `chanmode +nt` | Fixed | Set on every channel. |
+| `chanmode +nt` | Fixed | Set on every channel that is not `private`. |
 | `nick`, `altnick`, `username`, `realname` | `nicks` | The first nick is the default, `altnick` is that nick plus `?`, and username and realname follow the claimed nick. |
 | `server add`, `net-type` | `irc_servers`, `net_type` | TLS only. |
 | `aop-delay`, `flood-*`, `ban-type` | Unset | Left at Eggdrop's own defaults. |
@@ -118,6 +119,14 @@ The bots are masters and friends everywhere, and the owner in the channels that 
 A mask that matches a stranger can get a real user punished. Message `reset` to each bot from the owner: it reloads the roster, which restores ops, and lifts the bans in the bot's list. A roster change or an instance replacement does the same. Unlifted bans expire after 120 minutes.
 
 The status page's Bots section shows each channel's enabled settings (`+protectops +bitch +revenge`, or `no channel protection`), read from the bot itself, so it confirms a roster change was loaded. To test the behaviour from a client: with a second client on a host that matches no roster mask, op it as the owner (the owner is a master, so `bitch` leaves it), then deop the owner from it. A bot re-ops the owner and deops, kicks and bans the second client (`*!*user@*.host`, 120 minutes). `reset` lifts the bans.
+
+### Private channels
+
+`private = true` on a channel makes it secret and invite-only (`chanmode +ntsi`): it is absent from `LIST` and from `WHOIS`, and a `JOIN` from anyone else is refused with 473. The bots keep the mode set while they are opped. Each bot sets an `I` invite for every mask of every handle that is an op or a voice there, the bots' own `peers` addresses included, and it removes any other invite on each roster load, so the roster is the whole list. The network must advertise `I` as a list mode in `CHANMODES`; if it does not, Eggdrop keeps the invites but never sets them, and only a client invited by an op can join.
+
+Anyone in a private channel who is not an op, a voice or a bot is banned by host (`*!*@host`, for the channel's 120 minutes) and kicked, on join and again each minute while the bot is opped. A listed user who is not an op or a voice there is expelled too, and so is a listed user connecting from a host that matches no mask. The ban lasts until it expires or the next roster load lifts it, and `+i` keeps the stranger out after that. Nobody is expelled while the roster holds no `peers` handle.
+
+Turning `private` off clears the setting but not the modes: an op sends `/mode #channel -si`. The channel's name still appears in `terraform.tfvars`, in state, in the bot's snapshot and so on the status page behind its token. Bot logs hold no channel text.
 
 ### Slot assignment
 
