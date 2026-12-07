@@ -43,7 +43,7 @@ unset -nocomplain eggdrop_bind eggdrop_type eggdrop_flags eggdrop_mask eggdrop_h
 # spares friends, so a listed user's deop is still punished. A rehash re-reads
 # the userfile but never removes users, so every handle is dropped first and
 # the rendered roster is the whole truth.
-proc eggdrop_load_users {type} {
+proc eggdrop_load_users {} {
   foreach handle [userlist] {
     deluser $handle
   }
@@ -79,7 +79,6 @@ proc eggdrop_load_users {type} {
     chattr $handle |+gv $channel
   }
 }
-bind evnt - userfile-loaded eggdrop_load_users
 
 # A reload re-matches members lazily and rechecks nothing, so members who now
 # match the roster are opped or voiced here once it has settled.
@@ -102,10 +101,9 @@ proc eggdrop_grant_members {} {
   }
 }
 
-proc eggdrop_schedule_grant_members {type} {
+proc eggdrop_schedule_grant_members {} {
   utimer 5 eggdrop_grant_members
 }
-bind evnt - userfile-loaded eggdrop_schedule_grant_members
 
 set eggdrop_channels {
 %{ for channel in keys(channels) ~}
@@ -114,7 +112,7 @@ set eggdrop_channels {
 }
 
 # A rehash neither parts nor forgets a channel the config dropped.
-proc eggdrop_prune_channels {type} {
+proc eggdrop_prune_channels {} {
   global eggdrop_channels
   set wanted [string tolower $eggdrop_channels]
   foreach channel [channels] {
@@ -123,18 +121,16 @@ proc eggdrop_prune_channels {type} {
     }
   }
 }
-bind evnt - userfile-loaded eggdrop_prune_channels
 
 # Revenge bans last ban-time minutes, and a ban on a real user must not outlive
 # a reload. killchanban drops it from the bot's list too, so it is not re-set.
-proc eggdrop_clear_bans {type} {
+proc eggdrop_clear_bans {} {
   foreach channel [channels] {
     foreach ban [banlist $channel] {
       killchanban $channel [lindex $ban 0]
     }
   }
 }
-bind evnt - userfile-loaded eggdrop_clear_bans
 
 setudef flag private
 
@@ -157,17 +153,16 @@ proc eggdrop_private_mode {} {
 
 # A rehash re-reads the channel file after this script is sourced and restores
 # the settings it held before, so they are applied once that read is done.
-proc eggdrop_set_channels {type} {
+proc eggdrop_set_channels {} {
 %{ for channel, settings in channels ~}
   channel set ${channel} +protectops ${settings.bitch ? "+" : "-"}bitch ${settings.revenge ? "+" : "-"}revenge ${settings.private ? "+" : "-"}private chanmode ${settings.private ? "[eggdrop_private_mode]" : "+nt"} revenge-mode 3 ban-time 120
 %{ endfor ~}
 }
-bind evnt - userfile-loaded eggdrop_set_channels
 
 # A new server may advertise other modes, and the value is stored only after
 # this bind returns, so the settings are applied a second later.
 proc eggdrop_isupport_chanmodes {key isset value} {
-  utimer 1 [list eggdrop_set_channels isupport]
+  utimer 1 eggdrop_set_channels
   return 0
 }
 bind isupport - CHANMODES eggdrop_isupport_chanmodes
@@ -176,7 +171,7 @@ bind isupport - CHANMODES eggdrop_isupport_chanmodes
 # masks. A private channel admits exactly the masks of the handles that hold
 # ops or voice there, the peers included, so the mask list is the roster's.
 # Sticky keeps each invite active while the channel is +i.
-proc eggdrop_set_invites {type} {
+proc eggdrop_set_invites {} {
   foreach channel [channels] {
     if {![channel get $channel private]} {
       continue
@@ -194,7 +189,6 @@ proc eggdrop_set_invites {type} {
     }
   }
 }
-bind evnt - userfile-loaded eggdrop_set_invites
 
 # Anyone in a private channel who is not an op, a voice or a peer is banned by
 # ident and host and kicked: +i keeps strangers out, and this removes one who
@@ -229,6 +223,26 @@ proc eggdrop_expel_sweep {minute hour day month year} {
   }
 }
 bind time - "* * * * *" eggdrop_expel_sweep
+
+# Eggdrop runs the handlers stacked on one event newest first, so the load's
+# steps share one handler. A rehash keeps old binds, hence the unbind.
+foreach eggdrop_bind [binds userfile-loaded] {
+  lassign $eggdrop_bind eggdrop_type eggdrop_flags eggdrop_mask eggdrop_hits eggdrop_proc
+  if {$eggdrop_type eq "evnt" && [string match eggdrop_* $eggdrop_proc]} {
+    unbind $eggdrop_type $eggdrop_flags $eggdrop_mask $eggdrop_proc
+  }
+}
+unset -nocomplain eggdrop_bind eggdrop_type eggdrop_flags eggdrop_mask eggdrop_hits eggdrop_proc
+
+proc eggdrop_userfile_loaded {type} {
+  eggdrop_load_users
+  eggdrop_prune_channels
+  eggdrop_clear_bans
+  eggdrop_set_channels
+  eggdrop_set_invites
+  eggdrop_schedule_grant_members
+}
+bind evnt - userfile-loaded eggdrop_userfile_loaded
 
 # server-online holds the time of the server's welcome, and 0 while
 # disconnected. A connected bot publishes SiteUp 1 and a disconnected one

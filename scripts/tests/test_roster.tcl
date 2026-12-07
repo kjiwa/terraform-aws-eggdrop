@@ -1,6 +1,7 @@
 # Runs the rendered eggdrop.tcl in a child interpreter with Eggdrop's commands
 # stubbed, and checks the flag grants, the member sweep, channel settings, ban
-# lifting, private channels (modes, invites, expulsion) and reset.
+# lifting, private channels (modes, invites, expulsion), the load's single
+# handler and reset.
 # Usage: tclsh test_roster.tcl DIR   (DIR holds roster.tcl)
 
 set dir [lindex $argv 0]
@@ -14,11 +15,12 @@ proc check {name want got} {
   }
 }
 
-proc boot {} {
+proc boot {{earlier_procs {}}} {
   global dir
   set i [interp create]
   $i eval {
-    set binds {}
+    set bound {}
+    set timers {}
     set chattrs {}
     set chancalls {}
     set killed {}
@@ -38,7 +40,7 @@ proc boot {} {
       if {![dict exists $::memberflags $key]} {return 0}
       expr {[string index $flags 1] in [dict get $::memberflags $key]}
     }
-    set hosts {alice *!*alice@host.example bob {*!*bob@host.example *!*bob@other.example} carol *!*carol@host.example peers {*!*@2001:db8:1:1:* *!*@2001:db8:1:2:*}}
+    set hosts {}
     proc userlist {args} {dict keys $::hosts}
     proc getuser {handle type} {dict get $::hosts $handle}
     proc validuser {handle} {dict exists $::hosts $handle}
@@ -65,28 +67,68 @@ proc boot {} {
     set sent {}
     set reloads 0
     set bans {#guarded {{*!*@a.example setter 0 0 0} {*!*@b.example setter 0 0 0}} #plain {{*!*@c.example setter 0 0 0}} #secret {}}
-    proc bind {type flags mask proc} {lappend ::binds [list $type $flags $mask $proc]}
-    proc binds {type} {return {}}
-    proc unbind {args} {}
-    proc deluser {handle} {}
-    proc adduser {args} {}
-    proc setuser {args} {}
+    # As in Eggdrop: a new proc goes to the head of its type and mask, which is
+    # run from the head, and a proc bound again keeps its place.
+    proc bind {type flags mask proc} {
+      set key [list $type $mask]
+      set entries [expr {[dict exists $::bound $key] ? [dict get $::bound $key] : {}}]
+      set at [lsearch -exact -index 1 $entries $proc]
+      if {$at < 0} {
+        set entries [linsert $entries 0 [list $flags $proc]]
+      } else {
+        lset entries $at 0 $flags
+      }
+      dict set ::bound $key $entries
+    }
+    proc unbind {type flags mask proc} {
+      set key [list $type $mask]
+      set at [lsearch -exact -index 1 [dict get $::bound $key] $proc]
+      dict set ::bound $key [lreplace [dict get $::bound $key] $at $at]
+    }
+    # The argument is a bind type, or else a pattern for type, mask or proc.
+    proc binds {pattern} {
+      set is_type [expr {$pattern in [lmap key [dict keys $::bound] {lindex $key 0}]}]
+      set found {}
+      dict for {key entries} $::bound {
+        lassign $key type mask
+        foreach entry $entries {
+          lassign $entry flags proc
+          if {$is_type ? $type eq $pattern : [string match $pattern $type] || [string match $pattern $mask] || [string match $pattern $proc]} {
+            lappend found [list $type $flags $mask 0 $proc]
+          }
+        }
+      }
+      return $found
+    }
+    proc deluser {handle} {dict unset ::hosts $handle}
+    proc adduser {handle mask} {dict set ::hosts $handle [list $mask]}
+    proc setuser {handle type mask} {dict with ::hosts {lappend $handle $mask}}
     proc chattr {handle flags channel} {lappend ::chattrs [list $handle $flags $channel]}
-    set chansettings {#guarded {protectops 1 bitch 1 revenge 1 private 0 ban-time 120} #plain {protectops 0 bitch 0 revenge 0 private 0 ban-time 120} #secret {protectops 1 bitch 1 revenge 1 private 1 ban-time 120}}
+    set chansettings {#guarded {protectops 1 bitch 1 revenge 1 private 0 ban-time 120} #plain {protectops 0 bitch 0 revenge 0 private 0 ban-time 120} #secret {protectops 1 bitch 1 revenge 1 private 0 ban-time 120}}
     proc channel {args} {
       if {[lindex $args 0] eq "get"} {
         return [dict get $::chansettings [lindex $args 1] [lindex $args 2]]
       }
       lappend ::chancalls $args
+      if {[lindex $args 0] eq "set"} {
+        foreach flag {+private -private} {
+          if {$flag in $args} {
+            dict set ::chansettings [lindex $args 1] private [string match +* $flag]
+          }
+        }
+      }
     }
     proc botonchan {channel} {return 1}
     proc botisop {channel} {return $::opped}
     proc channels {} {return {#guarded #plain #secret}}
-    proc utimer {args} {return t1}
+    proc utimer {args} {lappend ::timers $args; return t1}
     proc banlist {channel} {dict get $::bans $channel}
     proc killchanban {channel mask} {lappend ::killed [list $channel $mask]}
     proc reload {} {incr ::reloads}
     proc putserv {text} {lappend ::sent $text}
+  }
+  foreach proc $earlier_procs {
+    $i eval [list bind evnt - userfile-loaded $proc]
   }
   set fd [open [file join $dir roster.tcl]]
   set text [read $fd]
@@ -95,11 +137,12 @@ proc boot {} {
   return $i
 }
 
+# The procs bound to a type and mask, in the order Eggdrop runs them.
 proc handlers {i type mask} {
   set found {}
-  foreach b [$i eval {set binds}] {
-    lassign $b btype flags bmask proc
-    if {$btype eq $type && $bmask eq $mask} {
+  foreach b [$i eval [list binds $type]] {
+    lassign $b btype flags bmask hits proc
+    if {$bmask eq $mask} {
       lappend found $proc
     }
   }
@@ -110,11 +153,17 @@ set i [boot]
 check "no channel setting is applied while the script is sourced" {} \
   [lsearch -all -inline -index 0 [$i eval {set chancalls}] set]
 # A rehash re-reads the channel file after the script is sourced, so settings
-# applied at source time are lost: only what the load handlers do counts.
+# applied at source time are lost: only what the load handler does counts.
 $i eval {set chancalls {}}
 foreach proc [handlers $i evnt userfile-loaded] {
   $i eval [list $proc userfile-loaded]
 }
+
+check "one handler runs a userfile load, so its steps have one order" 1 \
+  [llength [handlers $i evnt userfile-loaded]]
+set upgraded [boot {eggdrop_load_users eggdrop_schedule_grant_members eggdrop_prune_channels eggdrop_clear_bans eggdrop_set_channels eggdrop_set_invites}]
+check "a rehash from v0.19.0 leaves only the coordinator bound" eggdrop_userfile_loaded \
+  [handlers $upgraded evnt userfile-loaded]
 
 set grants [$i eval {set chattrs}]
 check "peers are friends, masters and ops in every channel" \
@@ -137,7 +186,7 @@ check "the sweep ops an unopped op, voices an unvoiced voice, and skips the rest
   {{{#plain} +o opnick} {{#plain} +v voicenick}} \
   [$i eval {set pushed}]
 check "a userfile load schedules the sweep" 1 \
-  [expr {[lsearch -exact [handlers $i evnt userfile-loaded] eggdrop_schedule_grant_members] >= 0}]
+  [expr {[lsearch -exact [$i eval {set timers}] {5 eggdrop_grant_members}] >= 0}]
 
 set chancalls [$i eval {set chancalls}]
 check "a userfile load applies a toggled channel's settings" 1 \
@@ -213,19 +262,24 @@ check "every ban is lifted on a userfile load" \
   [lsort [list {{#guarded} *!*@a.example} {{#guarded} *!*@b.example} {{#plain} *!*@c.example}]] \
   [lsort [$i eval {set killed}]]
 
-check "invites are set after the roster, so the flags they read exist" 1 \
-  [expr {[lsearch -exact [handlers $i evnt userfile-loaded] eggdrop_load_users] < [lsearch -exact [handlers $i evnt userfile-loaded] eggdrop_set_invites]}]
 $i eval {set chanmodes b,k,l,imnpst; set chancalls {}}
-$i eval {eggdrop_set_channels test}
+$i eval {eggdrop_set_channels}
 check "without invite lists a private channel is +s only" 1 \
   [expr {[lsearch -exact [$i eval {set chancalls}] {set #secret +protectops +bitch +revenge +private chanmode +nts revenge-mode 3 ban-time 120}] >= 0}]
 check "a server without invite lists is logged" 1 [llength [$i eval {set logged}]]
-check "a new CHANMODES re-applies the settings" 1 [llength [handlers $i isupport CHANMODES]]
-$i eval {set chanmodes eIb,k,l,imnpstS}
+$i eval {set chanmodes eIb,k,l,imnpstS; set chancalls {}; set timers {}}
+foreach proc [handlers $i isupport CHANMODES] {
+  $i eval [list $proc CHANMODES 1 eIb,k,l,imnpstS]
+}
+foreach timer [$i eval {set timers}] {
+  $i eval [lindex $timer 1]
+}
+check "a new CHANMODES re-applies the settings" 1 \
+  [expr {[lsearch -exact [$i eval {set chancalls}] {set #secret +protectops +bitch +revenge +private chanmode +ntsi revenge-mode 3 ban-time 120}] >= 0}]
 
 check "a private channel's old invites are removed" {{{#secret} *!*@stale.example}} \
   [$i eval {set uninvited}]
-check "a private channel invites the masks of its ops, voices and peers, and nobody else" \
+check "one load invites the masks of a private channel's ops, voices and peers, and nobody else" \
   [lsort {{{#secret} *!*@2001:db8:1:1:*} {{#secret} *!*@2001:db8:1:2:*} {{#secret} *!*alice@host.example} {{#secret} *!*carol@host.example}}] \
   [lsort [lmap invite [$i eval {set invited}] {list [lindex $invite 0] [lindex $invite 1]}]]
 check "every invite is permanent and sticky" {{0 sticky}} \
