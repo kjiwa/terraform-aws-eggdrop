@@ -1,6 +1,6 @@
 #!/bin/sh
-# Boot glue: swap, then compile the pinned Eggdrop release from the bot bucket,
-# start it, and install unattended security updates. The readonly assignments
+# Boot glue: swap, install Eggdrop (a cached build, else compiled from the bot
+# bucket's pinned release), start it, and install unattended security updates. The readonly assignments
 # below are Terraform templatefile() substitutions baked in at plan time; the
 # rest is plain POSIX sh.
 set -eu
@@ -21,6 +21,7 @@ readonly BUILD_DIR="$${EGGDROP_BUILD_DIR:-/var/tmp/eggdrop-build}"
 readonly CACHE_DIR="$${EGGDROP_CACHE_DIR:-/var/tmp/eggdrop-cache}"
 readonly USER_DATA_LOG="$${EGGDROP_USER_DATA_LOG:-/var/log/user-data.log}"
 readonly RETRY_SLEEP_SECONDS="$${EGGDROP_RETRY_SLEEP_SECONDS:-10}"
+readonly FSTAB="$${EGGDROP_FSTAB:-/etc/fstab}"
 readonly TARBALL_KEY="eggdrop/eggdrop-$EGGDROP_VERSION.tar.gz"
 readonly TARBALL_WAIT_SECONDS=15
 readonly TARBALL_WAIT_TRIES=120
@@ -138,15 +139,17 @@ make_swap() {
   swapon /swapfile
 }
 
-# fallocate is instant; a filesystem that cannot swap on a preallocated file
-# gets a written one.
+# A nano has no room for dnf beside the bot and wedges without swap. fallocate
+# is instant; a filesystem that cannot swap on a preallocated file gets a
+# written one.
 enable_swap() {
-  log "Creating 1G swap for the compile..."
+  log "Creating 1G swap..."
   if ! { fallocate -l 1G /swapfile && make_swap; }; then
     rm -f /swapfile
     dd if=/dev/zero of=/swapfile bs=1M count=1024
     make_swap
   fi
+  echo "/swapfile none swap sw 0 0" >>"$FSTAB"
 }
 
 enable_security_updates() {
@@ -308,10 +311,10 @@ main() {
   IMAGE_ID="$(retry fetch_imds meta-data/ami-id)" || IMAGE_ID=""
   ARCH="$(uname -m)"
   readonly INSTANCE_ID IMAGE_ID ARCH
+  enable_swap
   if try_prebuilt_cache; then
     log "Installed prebuilt Eggdrop from cache"
   else
-    enable_swap
     install_build_tools
     fetch_tarball
     build_eggdrop

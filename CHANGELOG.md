@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.19.2
+
+Upgrading: the plan changes the launch templates and the launch hook, and refreshes the instances one at a time.
+
+### Fixed
+
+- A boot from the prebuilt cache had no swap, so installing `dnf-automatic` could wedge a nano instance: the bot connected and then stopped responding, and its replacement never completed. Every boot now creates the swap file.
+- The launch hook's timeout is 900 s, down from 3600 s, so a bot that never reports ready is replaced after 15 minutes.
+
 ## v0.19.1
 
 Upgrading: the plan changes `config/eggdrop.tcl` and no instance; running bots reload the roster in place within a minute. A running bot rolled back to v0.19.0 keeps the new handler and logs a Tcl error on each load until its instance is replaced.

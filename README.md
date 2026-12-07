@@ -94,7 +94,7 @@ Not supported: the partyline, DCC and telnet (the config has no `listen`), botne
 
 ## Operating
 
-1. Apply. The instance waits for the Eggdrop tarball, up to 30 minutes. In an account that has never launched a Spot instance, the first launch fails with "Authentication Failure" while AWS creates its Spot service-linked role. Apply again: the failed Auto Scaling group is replaced.
+1. Apply. The instance waits for the Eggdrop tarball. One that is not ready 15 minutes after launch is replaced, and the replacement waits in turn. In an account that has never launched a Spot instance, the first launch fails with "Authentication Failure" while AWS creates its Spot service-linked role. Apply again: the failed Auto Scaling group is replaced.
 2. Upload it. The script checks the hash before the bucket sees it, and the instance checks it again:
 
    ```sh
@@ -184,7 +184,7 @@ Unit tests cannot start a bot. Before a release, build Eggdrop on Amazon Linux 2
 
 ## Limits
 
-- Each bot is one Spot instance, in whichever zone has capacity. A cached replacement connects in under a minute; the first boot on a new AMI compiles Eggdrop and populates the cache.
+- Each bot is one Spot instance, in whichever zone has capacity. A cached replacement connects in under a minute; the first boot on a new AMI compiles Eggdrop and populates the cache. A bot that has not reported ready 15 minutes after launch is abandoned and replaced.
 - A terminating lifecycle hook holds a departing Spot instance for 120 s so the bot stays online until EC2 reclaims it, letting a replacement connect before the old bot drops. Back-to-back reclaims within that overlap still keep ops as long as Spot capacity exists for the replacement; simultaneous reclaims, or `bots = 1`, drop ops until someone re-ops a bot.
 - With `ident`, the built-in identd answers any querier with the bot's current nick and shuts after its first reply, so the security group is what limits it to the IRC servers' IPv6 addresses. A server that queries from another address, or over IPv4, gets no answer and the IRC server falls back to the `~` username. A bot connected over IPv4 is not covered, and so is a host whose AAAA records rotate: the plan opens only the addresses it resolved.
 - Bots recognise each other by IPv6 address range. A bot connected over IPv4 (`ipv4_enabled`) is not recognised and is not opped by its peers.

@@ -69,7 +69,7 @@ resource "aws_autoscaling_lifecycle_hook" "launching" {
   name                   = local.lifecycle_hook_name
   autoscaling_group_name = aws_autoscaling_group.this.name
   lifecycle_transition   = "autoscaling:EC2_INSTANCE_LAUNCHING"
-  heartbeat_timeout      = 3600
+  heartbeat_timeout      = 900
   default_result         = "ABANDON"
 }
 
