@@ -29,7 +29,7 @@ variable "spot_enabled" {
 }
 
 variable "nicks" {
-  description = "IRC nicks the bots take. A booting bot takes the first free one (README, Slot assignment)."
+  description = "IRC nicks the bots take. A booting bot takes a free one, or waits as a spare (README, Slot assignment)."
   type        = list(string)
 
   validation {
@@ -44,7 +44,7 @@ variable "nicks" {
 }
 
 variable "bots" {
-  description = "Number of bots the ASG runs, at most 10. Up to len(nicks) of them wear a listed nick; any more keep a default name."
+  description = "Number of bots the ASG runs, at most 10. Up to len(nicks) of them wear a listed nick; any more stay spares."
   type        = number
 
   validation {

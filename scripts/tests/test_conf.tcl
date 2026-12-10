@@ -15,7 +15,8 @@ proc check {name want got} {
 
 # A bot with the given conf. slot is the content of slot.tcl, or empty for none.
 # state is a dict: botnick, serveraddress, online, peers (opped nicks),
-# present (nicks on the channel), joined (is the bot in the channel).
+# present (nicks on the channel), joined (is the bot in the channel asked about),
+# anyjoined (is it in any channel), instance_id (empty for none).
 proc boot {conf slot {state {}}} {
   global dir
   file delete -force slot.tcl
@@ -40,8 +41,9 @@ proc boot {conf slot {state {}}} {
     proc killutimer {args} {}
     proc unixtime {} {return $::now}
     proc channels {} {return $::chans}
-    proc botonchan {chan} {return $::joined}
+    proc botonchan {{chan ""}} {expr {$chan eq "" ? $::anyjoined : $::joined}}
     proc onchan {nick chan} {expr {[lsearch -exact -nocase $::present $nick] >= 0}}
+    proc chanlist {chan} {concat $::present [list $::botnick]}
     proc isop {nick chan} {expr {$chan in $::peerops && [lsearch -exact -nocase $::peers $nick] >= 0}}
     proc botisop {chan} {expr {$chan in $::botops}}
     proc console {args} {lappend ::calls [list console {*}$args]}
@@ -64,6 +66,7 @@ proc boot {conf slot {state {}}} {
     set ::peerops {#c}
     set ::present {}
     set ::joined 1
+    set ::anyjoined 1
     set ::server-online 0
     set ::eggdrop_region us-west-2
   }
@@ -79,6 +82,12 @@ proc boot {conf slot {state {}}} {
       peerops {$i eval [list set ::peerops $value]}
       present {$i eval [list set ::present $value]}
       joined {$i eval [list set ::joined $value]}
+      anyjoined {$i eval [list set ::anyjoined $value]}
+      instance_id {
+        if {$value eq ""} {
+          $i eval {unset ::env(EGGDROP_INSTANCE_ID)}
+        }
+      }
     }
   }
   set fd [open [file join $dir $conf.conf]]
@@ -91,9 +100,13 @@ proc boot {conf slot {state {}}} {
 proc servers {i} {$i eval {set server_adds}}
 proc calls {i} {$i eval {set calls}}
 
-# No slot file: today's boot.
+proc claim {i {minute 0}} {$i eval [list eggdrop_claim_nick [format %02d $minute] 0 0 0 0]}
+
+# No slot file: a spare, under a name of its own so that keep-nick never chases
+# a listed one.
 set i [boot two_by_three ""]
-check "no slot: nick" naju [$i eval {set nick}]
+check "no slot: nick" najudef0 [$i eval {set nick}]
+check "no slot: ident" najudef0 [$i eval {set username}]
 check "no slot: altnick" naju? [$i eval {set altnick}]
 check "no slot: servers in listed order" \
   {{a.example.net +6697} {b.example.net +7000} {c.example.net +6697}} [servers $i]
@@ -129,18 +142,20 @@ set i [boot two_by_three "set eggdrop_boot_slot 1" {botnick zera serveraddress b
 check "slot boot: on its slot server" 1 [$i eval {eggdrop_on_slot_server}]
 check "slot boot: slot server is the first added" [lindex [servers $i] 0] [join [$i eval {eggdrop_slot_server}] " "]
 
-# A spare whose retiring peer holds slot 1 takes that server but keeps the
-# default nick, and claims the nick when it frees.
+# A spare whose retiring peer holds slot 1 takes that server under its own name,
+# and claims a listed nick once it has been free for two ticks.
 set i [boot two_by_three "set eggdrop_boot_server 1"]
-check "spare: nick stays the first" naju [$i eval {set nick}]
+check "spare: takes no listed nick" najudef0 [$i eval {set nick}]
 check "spare: servers rotated to the retiring peer's" \
   {{b.example.net +7000} {c.example.net +6697} {a.example.net +6697}} [servers $i]
 set i [boot two_by_three "set eggdrop_boot_server 2"]
 check "spare: index past the nicks is ignored" \
   {{a.example.net +6697} {b.example.net +7000} {c.example.net +6697}} [servers $i]
-set i [boot two_by_three "set eggdrop_boot_server 1" {botnick naju? online 99000 serveraddress b.example.net:+7000 present {zera}}]
-$i eval {eggdrop_claim_nick 0 0 0 0 0}
-check "spare: claims the nick that frees" naju [$i eval {set ::nick}]
+set i [boot two_by_three "set eggdrop_boot_server 1" {botnick najudef0 online 99000 serveraddress b.example.net:+7000 present {zera}}]
+claim $i
+check "spare: leaves a just-freed nick to its holder" najudef0 [$i eval {set ::nick}]
+claim $i
+check "spare: claims the nick that stays free" naju [$i eval {set ::nick}]
 
 # A bad slot file is ignored.
 foreach {label content} [list \
@@ -151,7 +166,7 @@ foreach {label content} [list \
   other-command "exit 3" \
   trailing-code "set eggdrop_boot_slot 1; exit 3"] {
   set i [boot two_by_three $content]
-  check "bad slot ($label): nick" naju [$i eval {set nick}]
+  check "bad slot ($label): nick" najudef0 [$i eval {set nick}]
   check "bad slot ($label): servers" \
     {{a.example.net +6697} {b.example.net +7000} {c.example.net +6697}} [servers $i]
 }
@@ -160,16 +175,88 @@ foreach {label content} [list \
 set i [boot two_by_three "set eggdrop_boot_slot 0" {botnick zera}]
 check "rehash keeps the claimed nick" zera [$i eval {set nick}]
 
-# Claiming: a bot that holds no listed name takes the first no one wears.
-set i [boot two_by_three "" {botnick naju? online 1 present {naju}}]
-$i eval {eggdrop_claim_nick 0 0 0 0 0}
-check "claim: first free name" zera [$i eval {set ::nick}]
-set i [boot two_by_three "" {botnick naju? online 1 present {naju zera}}]
-$i eval {eggdrop_claim_nick 0 0 0 0 0}
-check "claim: none free" naju [$i eval {set ::nick}]
-set i [boot two_by_three "" {botnick naju? online 1 present {naju} joined 0}]
-$i eval {eggdrop_claim_nick 0 0 0 0 0}
-check "claim: waits until in every channel" naju [$i eval {set ::nick}]
+# Without an instance id the spare name ends in the process id.
+set i [boot two_by_three "" {instance_id ""}]
+check "no instance id: spare nick from the pid" \
+  naju[string range [pid] end-3 end] [$i eval {set nick}]
+set i [boot two_by_three "" {botnick najudef0}]
+check "rehash keeps the spare nick" najudef0 [$i eval {set nick}]
+
+# Claiming: a bot that holds no listed name takes the first no one has worn for
+# two ticks. With several such bots, each claims only on its own minutes, so two
+# never send the same NICK, however late either started counting.
+proc claimed {state {minutes {0 1}}} {
+  set i [boot two_by_three "" [dict merge {botnick najudef0 online 99000} $state]]
+  foreach minute $minutes {
+    claim $i $minute
+  }
+  $i eval {set ::nick}
+}
+proc minutes {count} {
+  set all {}
+  for {set tick 0} {$tick < $count} {incr tick} {
+    lappend all [expr {$tick % 60}]
+  }
+  return $all
+}
+check "claim: first free name" zera [claimed {present {naju}}]
+check "claim: none free" najudef0 [claimed {present {naju zera}} [minutes 5]]
+check "claim: second of two spares leaves even minutes to the first" najudef0 \
+  [claimed {present {naju naju0abc}} {1 2 4 6}]
+check "claim: second of two spares takes odd minutes" zera \
+  [claimed {present {naju naju0abc}} {2 3}]
+check "claim: first of two spares leaves odd minutes" najudef0 \
+  [claimed {present {naju najufff0}} {0 1 3 5}]
+check "claim: first of two spares takes even minutes" zera \
+  [claimed {present {naju najufff0}} {3 4}]
+check "claim: third of three spares waits for its minute" najudef0 \
+  [claimed {present {naju naju0abc naju7}} {0 1 3 4}]
+check "claim: third of three spares takes it" zera \
+  [claimed {present {naju naju0abc naju7}} {4 5}]
+check "claim: a stranger is not a spare" zera \
+  [claimed {present {naju alice najubob}} {0 1}]
+check "claim: waits to be in every channel" najudef0 \
+  [claimed {present {naju} joined 0 online 99900}]
+check "claim: a channel it cannot join stops holding it after 300 s" zera \
+  [claimed {present {naju} joined 0}]
+check "claim: in no channel it claims nothing" najudef0 \
+  [claimed {joined 0 anyjoined 0} [minutes 5]]
+set i [boot two_by_three "" {botnick najudef0 online 99000 present {zera}}]
+claim $i
+$i eval {set ::present {naju zera}}
+claim $i
+$i eval {set ::present {zera}}
+claim $i
+check "claim: a name taken in between starts over" najudef0 [$i eval {set ::nick}]
+
+# The nick unchanged a tick after a claim means the server refused it: a
+# stranger outside the bot's channels holds it. keep-nick must stop chasing it.
+check "refused claim: back to the spare nick" najudef0 [claimed {present {zera}} [minutes 3]]
+check "refused claim: not retried at once" najudef0 [claimed {present {zera}} [minutes 20]]
+check "refused claim: retried later" naju [claimed {present {zera}} [minutes 34]]
+check "refused claim: the next free name is tried" zera [claimed {} [minutes 3]]
+
+# A pending claim does not outlive the connection or a rehash.
+set i [boot two_by_three "" {botnick najudef0 online 99000 present {zera}}]
+claim $i
+claim $i
+$i eval {set ::server-online 0}
+claim $i
+check "disconnected with a claim pending: back to the spare nick" najudef0 [$i eval {set ::nick}]
+set i [boot two_by_three "" {botnick najudef0 online 99000 present {zera}}]
+claim $i
+claim $i
+set fd [open [file join $dir two_by_three.conf]]
+$i eval [read $fd]
+close $fd
+claim $i
+claim $i
+check "rehash with a claim pending: the name is not penalised" naju [$i eval {set ::nick}]
+
+# altnick has a spare's shape, so a bot wearing it takes its turn among them.
+set i [boot long_nick ""]
+check "long first nick: spare" eggdrdef0 [$i eval {set nick}]
+check "long first nick: altnick" eggdr? [$i eval {set altnick}]
 
 # Jump gate: slot minute, 1800 s since the last move, a peer opped, off the
 # slot server.
@@ -256,7 +343,7 @@ set i [boot ident_on ""]
 check "ident: module loaded" 1 [expr {[lsearch -exact [$i eval {set modules}] ident] >= 0}]
 check "ident: built-in server" 1 [$i eval {set ident-method}]
 check "ident: port" 113 [$i eval {set ident-port}]
-check "ident: username is the nick" naju [$i eval {set username}]
+check "ident: username is the nick" najudef0 [$i eval {set username}]
 set i [boot two_by_three ""]
 check "ident off: module not loaded" -1 [lsearch -exact [$i eval {set modules}] ident]
 check "ident off: no ident settings" 0 [$i eval {info exists ident-method}]

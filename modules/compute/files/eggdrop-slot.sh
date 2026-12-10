@@ -217,17 +217,17 @@ main() {
   shift 2
   ERR_FILE="$_main_file.err"
   readonly ERR_FILE
-  trap 'log "timed out; booting as the first nick"; rm -f "$_main_file" "$ERR_FILE"; exit 0' TERM
+  trap 'log "timed out; booting as a spare"; rm -f "$_main_file" "$ERR_FILE"; exit 0' TERM
   if slot_file_is_current "$_main_file"; then
     return 0
   fi
   rm -f "$_main_file"
   if [ -z "${EGGDROP_INSTANCE_ID:-}" ] || [ -z "${EGGDROP_BUCKET:-}" ]; then
-    log "no instance id or bucket; booting as the first nick"
+    log "no instance id or bucket; booting as a spare"
     return 0
   fi
   if ! _main_choice="$(choose_slot "$_main_asg" "$@")"; then
-    log "could not read the group or its snapshots; booting as the first nick"
+    log "could not read the group or its snapshots; booting as a spare"
     return 0
   fi
   if [ -z "$_main_choice" ]; then

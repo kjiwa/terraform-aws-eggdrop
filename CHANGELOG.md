@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.19.4
+
+Upgrading: no input changes. The plan changes `config/eggdrop.conf` and the launch templates, and refreshes the instances one at a time.
+
+### Fixed
+
+- Two bots could take the same nick at the same instant, and EFnet disconnected both. A bot without a slot booted as the first listed nick, so Eggdrop's `keep-nick` had it grab that name together with the bot that owned the slot. It now boots under a name of its own.
+- Two spares could claim the same free nick on the same minute. They now claim on different minutes.
+- A spare whose claim was refused kept chasing that nick and never tried another.
+- A bot with no listed nick never claimed one while it could not join one of its channels.
+
 ## v0.19.3
 
 Upgrading: no input changes. The plan changes `config/eggdrop.tcl`, `config/eggdrop.conf` and the launch templates, and refreshes the instances one at a time.
