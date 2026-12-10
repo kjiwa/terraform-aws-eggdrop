@@ -59,7 +59,12 @@ proc boot {{earlier_procs {}}} {
     proc putkick {channel nick reason} {lappend ::kicked [list $channel $nick $reason]}
     proc setudef {args} {}
     set chanmodes eIb,k,l,imnpstS
-    proc isupport {cmd key} {return $::chanmodes}
+    # As in Eggdrop: before the first server welcome no key is set, and get raises.
+    proc isupport {cmd key} {
+      if {$cmd eq "isset"} {return [info exists ::chanmodes]}
+      if {![info exists ::chanmodes]} {error "key \"$key\" is not set"}
+      return $::chanmodes
+    }
     set logged {}
     proc putlog {text} {lappend ::logged $text}
     set opped 1
@@ -264,8 +269,8 @@ check "every ban is lifted on a userfile load" \
 
 $i eval {set chanmodes b,k,l,imnpst; set chancalls {}}
 $i eval {eggdrop_set_channels}
-check "without invite lists a private channel is +s only" 1 \
-  [expr {[lsearch -exact [$i eval {set chancalls}] {set #secret +protectops +bitch +revenge +private chanmode +nts revenge-mode 3 ban-time 120}] >= 0}]
+check "without invite lists a private channel is +s only, and any +i is lifted" 1 \
+  [expr {[lsearch -exact [$i eval {set chancalls}] {set #secret +protectops +bitch +revenge +private chanmode +nts-i revenge-mode 3 ban-time 120}] >= 0}]
 check "a server without invite lists is logged" 1 [llength [$i eval {set logged}]]
 $i eval {set chanmodes eIb,k,l,imnpstS; set chancalls {}; set timers {}}
 foreach proc [handlers $i isupport CHANMODES] {
@@ -298,6 +303,16 @@ check "reset from another user does nothing" {0 0} [reset $i bob]
 check "reset from the owner reloads and sends one notice" {1 1} [reset $i alice]
 check "the notice goes to the sender" 1 \
   [string match "NOTICE bot :*" [lindex [$i eval {set sent}] 0]]
+
+# A cold boot loads the userfile before the bot has a server.
+set cold [boot]
+$cold eval {unset chanmodes; set chancalls {}}
+$cold eval {eggdrop_userfile_loaded userfile-loaded}
+check "no load step fails before the first server" {} [$cold eval {set logged}]
+check "a private channel is invite-only before the first server" 1 \
+  [expr {[lsearch -exact [$cold eval {set chancalls}] {set #secret +protectops +bitch +revenge +private chanmode +ntsi revenge-mode 3 ban-time 120}] >= 0}]
+check "a private channel's invites are made before the first server" 4 \
+  [llength [$cold eval {set invited}]]
 
 set broken [boot]
 $broken eval {proc eggdrop_prune_channels {} {error boom}}

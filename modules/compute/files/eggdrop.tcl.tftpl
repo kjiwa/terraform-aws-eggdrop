@@ -141,14 +141,15 @@ channel add ${channel}
 # +s and +i keep a private channel out of LIST, WHOIS and JOIN. +i needs the
 # server's +I list, which CHANMODES advertises as a list mode; without it the
 # invites would never be set and nobody could join, so the channel is +s only
-# and the expulsion below does the keeping out.
+# and the expulsion below does the keeping out. CHANMODES is unset until a
+# server answers, and the load that makes the invites runs before that, so +I is
+# assumed until then.
 proc eggdrop_private_mode {} {
-  set modes [lindex [split [isupport get CHANMODES] ,] 0]
-  if {[string first I $modes] >= 0} {
+  if {![isupport isset CHANMODES] || [string first I [lindex [split [isupport get CHANMODES] ,] 0]] >= 0} {
     return +ntsi
   }
   putlog "server lacks invite lists: private channels are +s only"
-  return +nts
+  return +nts-i
 }
 
 # A rehash re-reads the channel file after this script is sourced and restores

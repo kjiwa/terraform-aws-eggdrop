@@ -39,10 +39,12 @@ proc boot {conf slot {state {}}} {
     proc utimer {args} {return t1}
     proc killutimer {args} {}
     proc unixtime {} {return $::now}
-    proc channels {} {return {#c}}
+    proc channels {} {return $::chans}
     proc botonchan {chan} {return $::joined}
     proc onchan {nick chan} {expr {[lsearch -exact -nocase $::present $nick] >= 0}}
-    proc isop {nick chan} {expr {[lsearch -exact -nocase $::peers $nick] >= 0}}
+    proc isop {nick chan} {expr {$chan in $::peerops && [lsearch -exact -nocase $::peers $nick] >= 0}}
+    proc botisop {chan} {expr {$chan in $::botops}}
+    proc console {args} {lappend ::calls [list console {*}$args]}
     proc isbotnick {nick} {string equal -nocase $nick $::botnick}
     proc jump {args} {lappend ::calls [list jump {*}$args]}
     proc exec {args} {lappend ::calls [list exec {*}$args]; return ""}
@@ -56,7 +58,10 @@ proc boot {conf slot {state {}}} {
     set ::serveraddress ""
     set ::server ""
     set ::now 100000
+    set ::chans {#c}
+    set ::botops {#c}
     set ::peers {}
+    set ::peerops {#c}
     set ::present {}
     set ::joined 1
     set ::server-online 0
@@ -68,7 +73,10 @@ proc boot {conf slot {state {}}} {
       botnick {$i eval [list set ::botnick $value]}
       serveraddress {$i eval [list set ::serveraddress $value]}
       online {$i eval [list set ::server-online $value]}
+      chans {$i eval [list set ::chans $value]}
+      botops {$i eval [list set ::botops $value]}
       peers {$i eval [list set ::peers $value]}
+      peerops {$i eval [list set ::peerops $value]}
       present {$i eval [list set ::present $value]}
       joined {$i eval [list set ::joined $value]}
     }
@@ -179,10 +187,27 @@ check "jump: gate expires" {{jump b.example.net +7000} {jump b.example.net +7000
 
 set i [boot two_by_three "set eggdrop_boot_slot 1" {botnick zera serveraddress a.example.net:+6697 online 99000}]
 check "jump: no opped peer, no jump" {} [take $i 3]
+set i [boot two_by_three "set eggdrop_boot_slot 1" [dict merge $off {chans {#c #lost}}]]
+check "jump: a channel with no bot op does not block" {{jump b.example.net +7000}} [take $i 3]
+set i [boot two_by_three "set eggdrop_boot_slot 1" [dict merge $off {chans {#c #mine} botops {#c #mine}}]]
+check "jump: an op the peer lacks blocks" {} [take $i 3]
+set i [boot two_by_three "set eggdrop_boot_slot 1" [dict merge $off {online 99900 botops {}}]]
+check "jump: waits to learn its ops after connecting" {} [take $i 3]
 set i [boot two_by_three "set eggdrop_boot_slot 1" {botnick zera serveraddress b.example.net:+7000 online 99000 peers {naju}}]
 check "jump: already on the slot server" {} [take $i 3]
 set i [boot two_by_three "" {botnick naju? serveraddress a.example.net:+6697 online 99000 peers {zera}}]
 check "jump: no listed name, no jump" {} [take $i 0]
+
+# Eggdrop points a joining console at one channel, so the terminal's, which the
+# journal records, is reset to all of them.
+set i [boot two_by_three ""]
+foreach bind [$i eval {set binds}] {
+  lassign $bind type mask proc
+  if {$type eq "chon" && $mask eq "-HQ"} {
+    $i eval [list $proc -HQ 1]
+  }
+}
+check "the terminal console shows every channel" {{console 1 *}} [calls $i]
 
 # Server events come from the bot's own server log only. Channel text, private
 # text and notices carry other levels or channels and must not forge one.

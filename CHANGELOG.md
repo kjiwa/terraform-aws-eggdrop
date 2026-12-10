@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.19.3
+
+Upgrading: no input changes. The plan changes `config/eggdrop.tcl`, `config/eggdrop.conf` and the launch templates, and refreshes the instances one at a time.
+
+### Fixed
+
+- A fresh instance made no invites for a `private` channel: its first roster load runs before any server has answered, and reading `CHANMODES` then raised. The invites stayed on the IRC server only, so once every bot had left, nothing restored them and listed members were refused with 473.
+- A bot that failed over never returned to its slot server while any channel had no bot op. A channel where the bot itself has no op no longer holds it.
+- The journal recorded joins and modes for the first channel only.
+
 ## v0.19.2
 
 Upgrading: the plan changes the launch templates and the launch hook, and refreshes the instances one at a time.
