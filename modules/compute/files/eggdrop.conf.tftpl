@@ -61,7 +61,8 @@ if {[info exists botnick] && [lsearch -exact -nocase $eggdrop_nicks $botnick] >=
 } else {
   set nick [eggdrop_spare_nick]
 }
-set altnick "${nicks[0]}?"
+# A spare's shape, so a bot wearing it takes its turn among the spares.
+set altnick "[eggdrop_spare_prefix]?"
 set username $nick
 set realname $nick
 set net-type "${net_type}"
@@ -334,32 +335,28 @@ proc eggdrop_count_free_names {} {
   }
 }
 
-# How many bots with no listed name sort before this one. They are told apart by
-# their nick (a spare's, or altnick), since the userfile does not know a bot
-# connected over IPv4.
-proc eggdrop_spares_ahead {} {
+# The nicks of the bots with no listed name, this one included, sorted. They are
+# told apart by shape (a spare's, or altnick), since the userfile does not know a
+# bot connected over IPv4.
+proc eggdrop_spares {} {
   global eggdrop_nicks botnick
-  set ahead {}
+  set spares [list [string tolower $botnick]]
   foreach channel [channels] {
     foreach other [chanlist $channel] {
-      if {[regexp -nocase "^[eggdrop_spare_prefix]\[0-9a-f\]{1,4}\$" $other] && [lsearch -exact -nocase $eggdrop_nicks $other] < 0 && [string compare -nocase $other $botnick] < 0} {
-        dict set ahead $other 1
+      if {[regexp -nocase "^[eggdrop_spare_prefix]\[0-9a-f\]{1,4}\$" $other] && [lsearch -exact -nocase $eggdrop_nicks $other] < 0} {
+        lappend spares [string tolower $other]
       }
     }
   }
-  return [dict size $ahead]
+  return [lsort -unique $spares]
 }
 
-# A change in the spares ahead restarts the wait: one that has just joined counts
-# from zero, and could otherwise reach its turn on the same tick as this bot.
-# Refused names keep their penalty.
-proc eggdrop_restart_wait {} {
-  global eggdrop_free_ticks
-  dict for {name ticks} $eggdrop_free_ticks {
-    if {$ticks > 0} {
-      dict unset eggdrop_free_ticks $name
-    }
-  }
+# Spares take the minutes in turn, so two never send the same NICK, and one that
+# cannot claim holds no other up.
+proc eggdrop_claim_turn {minute} {
+  global botnick
+  set spares [eggdrop_spares]
+  return [expr {[scan $minute %d] % [llength $spares] == [lsearch -exact $spares [string tolower $botnick]]}]
 }
 
 proc eggdrop_take_nick {name} {
@@ -380,36 +377,34 @@ proc eggdrop_drop_refused_claim {} {
   }
 }
 
-# A bot that holds no listed name claims one that has been free for two ticks,
-# plus one for each spare ahead of it: a holder regaining its name through
-# keep-nick goes first, spares never send the same NICK together, and one that
-# cannot claim only delays the next. set nick also moves keep-nick's target. The
-# new ident and realname apply at the next connect.
-if {![info exists eggdrop_claimed]} {
-  set eggdrop_claimed ""
-  set eggdrop_free_ticks {}
-  set eggdrop_ahead 0
-}
+# A bot that holds no listed name claims one that has been free for two ticks, so
+# a holder regaining its name through keep-nick goes first. set nick also moves
+# keep-nick's target. The new ident and realname apply at the next connect. A
+# rehash resets nick, and so any pending claim.
+set eggdrop_claimed ""
+set eggdrop_free_ticks {}
 
 proc eggdrop_claim_nick {minute hour day month year} {
-  global eggdrop_nicks eggdrop_claimed eggdrop_free_ticks eggdrop_ahead botnick
-  if {![eggdrop_up] || [lsearch -exact -nocase $eggdrop_nicks $botnick] >= 0} {
+  global eggdrop_nicks eggdrop_claimed eggdrop_free_ticks botnick
+  if {[lsearch -exact -nocase $eggdrop_nicks $botnick] >= 0} {
     set eggdrop_claimed ""
     set eggdrop_free_ticks {}
     return
   }
   eggdrop_drop_refused_claim
+  if {![eggdrop_up]} {
+    set eggdrop_free_ticks {}
+    return
+  }
   if {![eggdrop_can_judge_names]} {
     return
   }
-  set ahead [eggdrop_spares_ahead]
-  if {$ahead != $eggdrop_ahead} {
-    set eggdrop_ahead $ahead
-    eggdrop_restart_wait
-  }
   eggdrop_count_free_names
+  if {![eggdrop_claim_turn $minute]} {
+    return
+  }
   foreach name $eggdrop_nicks {
-    if {[dict exists $eggdrop_free_ticks $name] && [dict get $eggdrop_free_ticks $name] >= 2 + $ahead} {
+    if {[dict exists $eggdrop_free_ticks $name] && [dict get $eggdrop_free_ticks $name] >= 2} {
       set eggdrop_claimed $name
       eggdrop_take_nick $name
       return

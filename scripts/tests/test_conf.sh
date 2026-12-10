@@ -48,6 +48,7 @@ main() {
   trap 'rm -rf "$WORK"' EXIT
   render two_by_three '["naju", "zera"]' '[{ host = "a.example.net", port = 6697 }, { host = "b.example.net", port = 7000 }, { host = "c.example.net", port = 6697 }]'
   render three_by_two '["naju", "zera", "kali"]' '[{ host = "a.example.net", port = 6697 }, { host = "b.example.net", port = 7000 }]'
+  render long_nick '["eggdrop", "zera"]' '[{ host = "a.example.net", port = 6697 }]'
   render ident_on '["naju", "zera"]' '[{ host = "a.example.net", port = 6697 }]' true
   render one_server '["naju", "zera"]' '[{ host = "a.example.net", port = 6697 }]'
   (cd "$WORK" && tclsh "$TESTS_DIR/test_conf.tcl" "$WORK")

@@ -29,7 +29,7 @@ variable "spot_enabled" {
 }
 
 variable "nicks" {
-  description = "IRC nicks the bots take. A booting bot takes the first free one (README, Slot assignment)."
+  description = "IRC nicks the bots take. A booting bot takes a free one, or waits as a spare (README, Slot assignment)."
   type        = list(string)
 
   validation {

@@ -100,7 +100,7 @@ proc boot {conf slot {state {}}} {
 proc servers {i} {$i eval {set server_adds}}
 proc calls {i} {$i eval {set calls}}
 
-proc claim {i} {$i eval {eggdrop_claim_nick 0 0 0 0 0}}
+proc claim {i {minute 0}} {$i eval [list eggdrop_claim_nick [format %02d $minute] 0 0 0 0]}
 
 # No slot file: a spare, under a name of its own so that keep-nick never chases
 # a listed one.
@@ -183,33 +183,44 @@ set i [boot two_by_three "" {botnick najudef0}]
 check "rehash keeps the spare nick" najudef0 [$i eval {set nick}]
 
 # Claiming: a bot that holds no listed name takes the first no one has worn for
-# two ticks, plus one for each spare that sorts before it, so two never send the
-# same NICK together and a spare that cannot claim only delays the next.
-proc claimed {state {ticks 2}} {
+# two ticks. With several such bots, each claims only on its own minutes, so two
+# never send the same NICK, however late either started counting.
+proc claimed {state {minutes {0 1}}} {
   set i [boot two_by_three "" [dict merge {botnick najudef0 online 99000} $state]]
-  for {set tick 0} {$tick < $ticks} {incr tick} {
-    claim $i
+  foreach minute $minutes {
+    claim $i $minute
   }
   $i eval {set ::nick}
 }
+proc minutes {count} {
+  set all {}
+  for {set tick 0} {$tick < $count} {incr tick} {
+    lappend all [expr {$tick % 60}]
+  }
+  return $all
+}
 check "claim: first free name" zera [claimed {present {naju}}]
-check "claim: none free" najudef0 [claimed {present {naju zera}} 5]
-check "claim: a spare that sorts first goes first" najudef0 \
-  [claimed {present {naju naju0abc}}]
-check "claim: a spare that cannot claim only delays this one" zera \
-  [claimed {present {naju naju0abc}} 3]
-check "claim: each spare ahead adds a tick" najudef0 \
-  [claimed {present {naju naju0abc naju7}} 3]
-check "claim: a spare that sorts later waits for this one" zera \
-  [claimed {present {naju najufff0}}]
-check "claim: a stranger does not delay it" zera \
-  [claimed {present {naju alice najubob}}]
+check "claim: none free" najudef0 [claimed {present {naju zera}} [minutes 5]]
+check "claim: second of two spares leaves even minutes to the first" najudef0 \
+  [claimed {present {naju naju0abc}} {1 2 4 6}]
+check "claim: second of two spares takes odd minutes" zera \
+  [claimed {present {naju naju0abc}} {2 3}]
+check "claim: first of two spares leaves odd minutes" najudef0 \
+  [claimed {present {naju najufff0}} {0 1 3 5}]
+check "claim: first of two spares takes even minutes" zera \
+  [claimed {present {naju najufff0}} {3 4}]
+check "claim: third of three spares waits for its minute" najudef0 \
+  [claimed {present {naju naju0abc naju7}} {0 1 3 4}]
+check "claim: third of three spares takes it" zera \
+  [claimed {present {naju naju0abc naju7}} {4 5}]
+check "claim: a stranger is not a spare" zera \
+  [claimed {present {naju alice najubob}} {0 1}]
 check "claim: waits to be in every channel" najudef0 \
   [claimed {present {naju} joined 0 online 99900}]
 check "claim: a channel it cannot join stops holding it after 300 s" zera \
   [claimed {present {naju} joined 0}]
 check "claim: in no channel it claims nothing" najudef0 \
-  [claimed {joined 0 anyjoined 0} 5]
+  [claimed {joined 0 anyjoined 0} [minutes 5]]
 set i [boot two_by_three "" {botnick najudef0 online 99000 present {zera}}]
 claim $i
 $i eval {set ::present {naju zera}}
@@ -218,23 +229,34 @@ $i eval {set ::present {zera}}
 claim $i
 check "claim: a name taken in between starts over" najudef0 [$i eval {set ::nick}]
 
-# A spare that joins mid-count starts from zero, so this one starts over too:
-# otherwise both would reach their turn on the same tick.
-set i [boot two_by_three "" {botnick najudef0 online 99000 present {zera}}]
-claim $i
-$i eval {set ::present {zera naju0abc}}
-claim $i
-claim $i
-check "claim: a spare joining ahead restarts the wait" najudef0 [$i eval {set ::nick}]
-claim $i
-check "claim: and then takes its turn" naju [$i eval {set ::nick}]
-
 # The nick unchanged a tick after a claim means the server refused it: a
 # stranger outside the bot's channels holds it. keep-nick must stop chasing it.
-check "refused claim: back to the spare nick" najudef0 [claimed {present {zera}} 3]
-check "refused claim: not retried at once" najudef0 [claimed {present {zera}} 20]
-check "refused claim: retried later" naju [claimed {present {zera}} 34]
-check "refused claim: the next free name is tried" zera [claimed {} 3]
+check "refused claim: back to the spare nick" najudef0 [claimed {present {zera}} [minutes 3]]
+check "refused claim: not retried at once" najudef0 [claimed {present {zera}} [minutes 20]]
+check "refused claim: retried later" naju [claimed {present {zera}} [minutes 34]]
+check "refused claim: the next free name is tried" zera [claimed {} [minutes 3]]
+
+# A pending claim does not outlive the connection or a rehash.
+set i [boot two_by_three "" {botnick najudef0 online 99000 present {zera}}]
+claim $i
+claim $i
+$i eval {set ::server-online 0}
+claim $i
+check "disconnected with a claim pending: back to the spare nick" najudef0 [$i eval {set ::nick}]
+set i [boot two_by_three "" {botnick najudef0 online 99000 present {zera}}]
+claim $i
+claim $i
+set fd [open [file join $dir two_by_three.conf]]
+$i eval [read $fd]
+close $fd
+claim $i
+claim $i
+check "rehash with a claim pending: the name is not penalised" naju [$i eval {set ::nick}]
+
+# altnick has a spare's shape, so a bot wearing it takes its turn among them.
+set i [boot long_nick ""]
+check "long first nick: spare" eggdrdef0 [$i eval {set nick}]
+check "long first nick: altnick" eggdr? [$i eval {set altnick}]
 
 # Jump gate: slot minute, 1800 s since the last move, a peer opped, off the
 # slot server.
