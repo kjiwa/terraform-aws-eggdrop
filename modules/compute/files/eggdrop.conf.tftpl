@@ -29,13 +29,33 @@ if {![catch {open slot.tcl} eggdrop_slot_file]} {
 }
 unset -nocomplain eggdrop_slot_file eggdrop_slot_text eggdrop_slot_kind eggdrop_slot_index
 
+# Empty when boot could not read the instance metadata.
+proc eggdrop_instance_id {} {
+  if {[info exists ::env(EGGDROP_INSTANCE_ID)]} {
+    return $::env(EGGDROP_INSTANCE_ID)
+  }
+  return ""
+}
+
+# The nick of a bot with no slot, at most 9 characters (RFC 2812's limit). keep-nick
+# makes every bot whose `nick` is a name it does not wear send NICK the instant
+# the holder quits, and two doing so are killed for the collision. So no bot
+# without a slot may name a listed nick.
+proc eggdrop_spare_nick {} {
+  set suffix [eggdrop_instance_id]
+  if {$suffix eq ""} {
+    set suffix [pid]
+  }
+  return "[string range "${nicks[0]}" 0 4][string range $suffix end-3 end]"
+}
+
 # A rehash re-reads this file, so a bot that has claimed a listed name keeps it.
 if {[info exists botnick] && [lsearch -exact -nocase $eggdrop_nicks $botnick] >= 0} {
   set nick $botnick
 } elseif {$eggdrop_boot_slot >= 0} {
   set nick [lindex $eggdrop_nicks $eggdrop_boot_slot]
 } else {
-  set nick "${nicks[0]}"
+  set nick [eggdrop_spare_nick]
 }
 set altnick "${nicks[0]}?"
 set username $nick
@@ -175,14 +195,6 @@ proc eggdrop_json_string {text} {
   return "\"$out\""
 }
 
-# Empty when boot could not read the instance metadata.
-proc eggdrop_instance_id {} {
-  if {[info exists ::env(EGGDROP_INSTANCE_ID)]} {
-    return $::env(EGGDROP_INSTANCE_ID)
-  }
-  return ""
-}
-
 # One CloudWatch Logs line per server event: "event host:port text", with "-"
 # for an event that has no target. The trailing & keeps the call from blocking
 # PING replies. The stream is named after the instance and created at boot.
@@ -283,28 +295,67 @@ bind raw - ERROR* eggdrop_raw_refused
 bind raw - 463 eggdrop_raw_refused
 bind raw - 465 eggdrop_raw_refused
 
-# A bot with no slot file boots as the first nick. One that holds no listed
-# name claims the first listed name no one in its channels wears; set nick also moves
-# keep-nick's target to the claimed name. The new ident and realname apply at
-# the next connect.
-proc eggdrop_claim_nick {minute hour day month year} {
-  global eggdrop_nicks botnick
-  if {![eggdrop_up] || [lsearch -exact -nocase $eggdrop_nicks $botnick] >= 0} {
-    return
-  }
+proc eggdrop_in_every_channel {} {
   foreach channel [channels] {
     if {![botonchan $channel]} {
-      return
+      return 0
     }
   }
+  return 1
+}
+
+# The listed names no one in the bot's channels wears.
+proc eggdrop_unworn_names {} {
+  global eggdrop_nicks
+  set unworn {}
   foreach name $eggdrop_nicks {
-    set taken 0
+    set worn 0
     foreach channel [channels] {
       if {[onchan $name $channel]} {
-        set taken 1
+        set worn 1
       }
     }
-    if {!$taken} {
+    if {!$worn} {
+      lappend unworn $name
+    }
+  }
+  return $unworn
+}
+
+# 0 when another bot with no listed name sorts before this one.
+proc eggdrop_first_spare {} {
+  global eggdrop_nicks botnick
+  foreach channel [channels] {
+    foreach other [chanlist $channel] {
+      if {[lsearch -exact -nocase $eggdrop_nicks $other] < 0 && [string compare -nocase $other $botnick] < 0 && [nick2hand $other $channel] eq "peers"} {
+        return 0
+      }
+    }
+  }
+  return 1
+}
+
+# A bot that holds no listed name claims one that was free on the previous tick
+# too, so a holder regaining its name through keep-nick goes first, and only the
+# first such bot claims. set nick also moves keep-nick's target to the claimed
+# name. The new ident and realname apply at the next connect.
+if {![info exists eggdrop_free_names]} {
+  set eggdrop_free_names {}
+}
+
+proc eggdrop_claim_nick {minute hour day month year} {
+  global eggdrop_nicks eggdrop_free_names botnick
+  set free_before $eggdrop_free_names
+  set eggdrop_free_names {}
+  if {![eggdrop_up] || [lsearch -exact -nocase $eggdrop_nicks $botnick] >= 0 || ![eggdrop_in_every_channel]} {
+    return
+  }
+  set eggdrop_free_names [eggdrop_unworn_names]
+  if {![eggdrop_first_spare]} {
+    return
+  }
+  foreach name $eggdrop_free_names {
+    if {$name in $free_before} {
       set ::nick $name
       set ::username $name
       set ::realname $name
@@ -461,13 +512,7 @@ proc eggdrop_try_release {} {
   if {$eggdrop_ready_sent || $eggdrop_ready_failures >= 5 || ![eggdrop_up]} {
     return
   }
-  set joined 1
-  foreach channel [channels] {
-    if {![botonchan $channel]} {
-      set joined 0
-    }
-  }
-  if {!$joined && [unixtime] - [set ::server-online] < 300} {
+  if {![eggdrop_in_every_channel] && [unixtime] - [set ::server-online] < 300} {
     return
   }
   set eggdrop_ready_sent 1

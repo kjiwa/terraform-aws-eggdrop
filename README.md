@@ -52,7 +52,7 @@ See `examples/minimal`. Pin a literal `?ref=vX.Y.Z`; before 1.0 a minor release 
 | `users` | Handle to hostmask patterns of the people the bot recognises. |
 | `owner` | The handle in `users` that may request a status page link. It gets no ops unless a channel lists it. |
 | `eggdrop` | `{ version, sha256 }` of the release to compile. |
-| `nicks`, `bots` | Optional, `["eggdrop"]` and `1`. The names the bots take, and how many run. Every bot boots as the first nick; one that holds no listed name takes the next free one each minute, so a replacement fills the gap. `bots` is at least the number of nicks, and extra bots keep a default name. Use two or more to keep ops through a reclaim. |
+| `nicks`, `bots` | Optional, `["eggdrop"]` and `1`. The names the bots take, and how many run. A bot boots as the nick of its [slot](#slot-assignment); one without a slot is a spare, which takes a listed nick once one is free, so a replacement fills the gap. `bots` is at least the number of nicks, and extra bots stay spares. Use two or more to keep ops through a reclaim. |
 | `spot_enabled`, `active` | Optional: Spot or On-Demand (`true`), sleep switch (`true`). |
 | `image_ids` | Optional, `null`. `{ arm64, x86_64 }` AMI IDs of an Amazon Linux 2023 release to pin. Null runs the AMI updater instead (see "Updating the image"). Changing a pin replaces the launch templates and so the bots. |
 | `ami_max_age_days` | Optional, `14`. Age past which a running bot's AMI makes the updater replace the bots, when a newer AMI is targeted. |
@@ -86,7 +86,7 @@ Ident proves nothing, so trust follows the host part: a mask is only as narrow a
 | `revenge-mode 3` | Fixed | Revenge deops, removes ops, kicks and bans. |
 | `ban-time 120` | Fixed | Matches the lifetime of a revenge ban. |
 | `chanmode +nt` | Fixed | Set on every channel that is not `private`. |
-| `nick`, `altnick`, `username`, `realname` | `nicks` | The first nick is the default, `altnick` is that nick plus `?`, and username and realname follow the claimed nick. |
+| `nick`, `altnick`, `username`, `realname` | `nicks` | A spare's nick is the first five characters of the first listed nick and the last four of the instance id, `altnick` is the first nick plus `?`, and username and realname follow the claimed nick. |
 | `server add`, `net-type` | `irc_servers`, `net_type` | TLS only. |
 | `aop-delay`, `flood-*`, `ban-type` | Unset | Left at Eggdrop's own defaults. |
 
@@ -132,7 +132,7 @@ Turning `private` off clears the setting but not the modes: an op sends `/mode #
 
 Before each start the bot runs `eggdrop-slot`, which lists the group's instances (`autoscaling:DescribeAutoScalingGroups`, which IAM cannot scope to a group) and reads each peer's `bots/<instance-id>.json` snapshot and `bots/<instance-id>.slot` marker. A peer holds the slot of the listed nick it wears, or the slot in a marker, if that file is at most 20 minutes old (a live bot's snapshot can be 16 minutes old). A peer with no snapshot yet, or on another nick, will take a free slot. The bot ranks these unsettled bots by instance id, takes the free slot of its rank, publishes the marker so peers booting a few seconds later see the slot as taken, and writes `/opt/eggdrop/slot.tcl`. The config then connects it as `nicks[slot]` to `irc_servers[slot mod length]` first, with the other servers after it as failover. The file lasts until the instance reboots, so a service restart keeps the slot.
 
-Any failure (the group or a file unreadable, no instance id, the 60 s bound hit) writes nothing and the bot boots as the first nick on the first server. So does a bot that finds every slot held. It claims the first nick that frees and moves to that nick's server, at most once per 30 minutes. If exactly one peer runs another launch template version, as the second replacement of a refresh does, that peer is the one that retires, so the bot connects to its server (`set eggdrop_boot_server N`) and need not move after it claims the nick. The claim and the jump also remain the fallback for a bot whose slot server is down or whose nick is held by a stale connection.
+Any failure (the group or a file unreadable, no instance id, the 60 s bound hit) writes nothing and the bot boots as a spare on the first server. So does a bot that finds every slot held. A spare claims a listed nick that has been free for two of its once-a-minute checks and moves to that nick's server, at most once per 30 minutes. The wait lets a bot regaining its own nick go first, and of several spares only the one whose nick sorts first claims: EFnet disconnects both of two clients that take one nick at once. If exactly one peer runs another launch template version, as the second replacement of a refresh does, that peer is the one that retires, so the bot connects to its server (`set eggdrop_boot_server N`) and need not move after it claims the nick. The claim and the jump also remain the fallback for a bot whose slot server is down or whose nick is held by a stale connection.
 
 The first replacement in a make-before-break refresh joins as a spare on the first server and moves once, after the bot it replaces leaves: both old bots hold their slots and either may retire, since the group's termination policy is the default and which instance a refresh retires is not documented. This limit is expected.
 

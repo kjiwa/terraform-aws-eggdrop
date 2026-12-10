@@ -398,8 +398,8 @@ run "bots_claim_the_listed_nicks" {
   command = plan
 
   assert {
-    condition     = strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set nick \"naju\"") && strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set eggdrop_nicks { naju zera }")
-    error_message = "Every bot boots as the first nick and knows the whole list."
+    condition     = strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set nick [lindex $eggdrop_nicks $eggdrop_boot_slot]") && strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set nick [eggdrop_spare_nick]") && strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set eggdrop_nicks { naju zera }")
+    error_message = "A bot boots as its slot's nick or as a spare, and knows the whole list."
   }
 
   assert {

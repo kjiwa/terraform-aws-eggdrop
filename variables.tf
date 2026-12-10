@@ -30,7 +30,7 @@ variable "nicks" {
 }
 
 variable "bots" {
-  description = "Number of bots the ASG runs, at most 10. Up to len(nicks) of them wear a listed nick; any more keep a default name."
+  description = "Number of bots the ASG runs, at most 10. Up to len(nicks) of them wear a listed nick; any more stay spares."
   type        = number
   default     = 1
 
