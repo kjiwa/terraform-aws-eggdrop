@@ -346,7 +346,8 @@ proc eggdrop_on_slot_server {} {
 # A bot jumps only on minutes whose number mod the bot count is its slot, so
 # two bots never jump together, at most once per ${slot_gate_seconds} s, and only while another
 # listed bot is opped wherever this one is: moving never drops the last op. A
-# channel where this bot has no op does not hold it. A bot that failed over
+# channel where this bot has no op does not hold it. Its ops are unknown until
+# it has joined, so it stays 300 s after connecting. A bot that failed over
 # returns to its slot server once it has waited out the gate.
 if {![info exists eggdrop_moved_at]} {
   set eggdrop_moved_at 0
@@ -362,6 +363,9 @@ proc eggdrop_take_server {minute hour day month year} {
     return
   }
   if {[unixtime] - $eggdrop_moved_at < ${slot_gate_seconds} || [llength [channels]] == 0} {
+    return
+  }
+  if {[unixtime] - [set ::server-online] < 300} {
     return
   }
   if {[eggdrop_on_slot_server]} {

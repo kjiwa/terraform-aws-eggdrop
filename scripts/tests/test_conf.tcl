@@ -191,6 +191,8 @@ set i [boot two_by_three "set eggdrop_boot_slot 1" [dict merge $off {chans {#c #
 check "jump: a channel with no bot op does not block" {{jump b.example.net +7000}} [take $i 3]
 set i [boot two_by_three "set eggdrop_boot_slot 1" [dict merge $off {chans {#c #mine} botops {#c #mine}}]]
 check "jump: an op the peer lacks blocks" {} [take $i 3]
+set i [boot two_by_three "set eggdrop_boot_slot 1" [dict merge $off {online 99900 botops {}}]]
+check "jump: waits to learn its ops after connecting" {} [take $i 3]
 set i [boot two_by_three "set eggdrop_boot_slot 1" {botnick zera serveraddress b.example.net:+7000 online 99000 peers {naju}}]
 check "jump: already on the slot server" {} [take $i 3]
 set i [boot two_by_three "" {botnick naju? serveraddress a.example.net:+6697 online 99000 peers {zera}}]

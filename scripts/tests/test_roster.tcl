@@ -269,8 +269,8 @@ check "every ban is lifted on a userfile load" \
 
 $i eval {set chanmodes b,k,l,imnpst; set chancalls {}}
 $i eval {eggdrop_set_channels}
-check "without invite lists a private channel is +s only" 1 \
-  [expr {[lsearch -exact [$i eval {set chancalls}] {set #secret +protectops +bitch +revenge +private chanmode +nts revenge-mode 3 ban-time 120}] >= 0}]
+check "without invite lists a private channel is +s only, and any +i is lifted" 1 \
+  [expr {[lsearch -exact [$i eval {set chancalls}] {set #secret +protectops +bitch +revenge +private chanmode +nts-i revenge-mode 3 ban-time 120}] >= 0}]
 check "a server without invite lists is logged" 1 [llength [$i eval {set logged}]]
 $i eval {set chanmodes eIb,k,l,imnpstS; set chancalls {}; set timers {}}
 foreach proc [handlers $i isupport CHANMODES] {
