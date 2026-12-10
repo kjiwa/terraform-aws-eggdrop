@@ -72,6 +72,14 @@ set ctcp-mode 0
 # text); the logfile below still keeps m.
 set console "jkcobxs"
 
+# Eggdrop points a joining console at one channel, which would leave joins and
+# modes in the others out of the journal.
+bind chon - -HQ eggdrop_console_all_channels
+proc eggdrop_console_all_channels {handle idx} {
+  console $idx *
+  return 0
+}
+
 logfile mco * "logs/eggdrop.log"
 
 # The pending umode query's timer id, empty when none is pending.
@@ -337,9 +345,9 @@ proc eggdrop_on_slot_server {} {
 %{ if length(irc_servers) > 1 ~}
 # A bot jumps only on minutes whose number mod the bot count is its slot, so
 # two bots never jump together, at most once per ${slot_gate_seconds} s, and only while another
-# listed bot is opped in every channel, with at least one channel: moving never
-# drops the last op. A bot that failed over returns to its slot server once it
-# has waited out the gate.
+# listed bot is opped wherever this one is: moving never drops the last op. A
+# channel where this bot has no op does not hold it. A bot that failed over
+# returns to its slot server once it has waited out the gate.
 if {![info exists eggdrop_moved_at]} {
   set eggdrop_moved_at 0
 }
@@ -364,13 +372,13 @@ proc eggdrop_take_server {minute hour day month year} {
     if {[string equal -nocase $peer $botnick]} {
       continue
     }
-    set opped 1
+    set covered 1
     foreach channel [channels] {
-      if {![isop $peer $channel]} {
-        set opped 0
+      if {[botisop $channel] && ![isop $peer $channel]} {
+        set covered 0
       }
     }
-    if {$opped} {
+    if {$covered} {
       set eggdrop_moved_at [unixtime]
       jump $host $port
       return
