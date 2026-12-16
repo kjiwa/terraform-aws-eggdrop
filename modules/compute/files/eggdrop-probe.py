@@ -1,27 +1,55 @@
 #!/usr/bin/env python3
-"""Write whether each IRC server welcomes a client over IPv6 and TLS.
+"""Find the servers of one IRC network that welcome a client over IPv6 and TLS.
 
-Usage: eggdrop-probe OUT_FILE HOST:+PORT...
-Each server in turn gets a TLS connection and a random nick, and no channel is
-joined. OUT_FILE holds {"at": <epoch>, "results": {"HOST:+PORT": {"ok": true,
-"seconds": 1.3} | {"ok": false, "error": "no AAAA"}}}, or {"at": <epoch>,
-"error": "..."} when the probe itself failed; the status page reads it through
-the bot's snapshot (modules/status/plugin/plugin.py).
+Usage: eggdrop-probe OUT_FILE SERVERS_FILE SLOTS HOST:+PORT...
+       eggdrop-probe servers SERVERS_FILE SLOT
+
+The first form probes. The servers are the names the seed hosts' addresses
+welcome as, plus the names LINKS lists. Each gets a TLS connection and a random
+nick, and no channel is joined. OUT_FILE holds {"at": <epoch>, "results":
+{"HOST:+PORT": {"ok": true, "seconds": 1.3} | {"ok": false, "error": "no AAAA"}}},
+with "error" beside or in place of the results when the probe could not finish;
+the status page reads it through the bot's snapshot
+(modules/status/plugin/plugin.py). The servers each nick slot connects to go to
+the bot bucket as bots/servers.json and then to SERVERS_FILE.
+
+The second form prints SLOT's servers as "host +port ...", or nothing when
+SERVERS_FILE is unusable. SLOT -1 is a bot with no slot.
 """
 
+import collections
 import json
 import os
+import re
 import secrets
 import socket
 import ssl
+import subprocess
 import sys
 import time
 
 WELCOME_SECONDS = 30
+LINKS_SECONDS = 15
+AWS_SECONDS = 30
 ERROR_MAX_CHARS = 120
+CANDIDATES_MAX = 50
 # 465 banned, 464 bad password, 463 not permitted, 432 bad nick, 484 restricted.
 REFUSALS = ("465", "464", "463", "432", "484")
 NICK_IN_USE = "433"
+# 365 ends the list; 263 and 481 are a server declining to give one.
+LINKS_OVER = ("365", "263", "481")
+SERVERS_KEY = "bots/servers.json"
+SERVERS_MAX_AGE_SECONDS = 7 * 86400
+# A split hides the far side from LINKS, so a choice made during one would put
+# every slot on the same side. A server still missing after this has left.
+SPLIT_GRACE_SECONDS = 2 * 86400
+# Names come from the network and reach Tcl, so only hostnames are accepted.
+NAME = re.compile(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?\Z")
+ENTRY = re.compile(r"([A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?):\+([0-9]{1,5})\Z")
+
+# name is what the server calls itself in its welcome; uplinks maps each server
+# LINKS listed to the server it hangs off.
+Visit = collections.namedtuple("Visit", "result name uplinks")
 
 
 class Failure(Exception):
@@ -67,9 +95,10 @@ def refusal_text(numeric, line):
     return f"{numeric} {line.partition(' :')[2]}"[:ERROR_MAX_CHARS]
 
 
-def await_welcome(connection, deadline):
+def await_welcome(connection, lines, deadline):
+    """Returns the name the server welcomes as."""
     nick_retried = False
-    for line in read_lines(connection, deadline):
+    for line in lines:
         words = line.split()
         numeric = words[1] if len(words) > 1 else ""
         if line.startswith("PING"):
@@ -84,20 +113,53 @@ def await_welcome(connection, deadline):
             nick_retried = True
             connection.sendall(f"NICK {random_nick()}\r\n".encode())
         elif numeric == "001":
-            return
+            return server_name(words[0].lstrip(":"))
 
 
-def connect(host, port, deadline):
+def server_name(text):
+    name = text.lower()
+    return name if NAME.match(name) else ""
+
+
+def collect_links(lines, connection):
+    uplinks = {}
+    for line in lines:
+        words = line.split()
+        numeric = words[1] if len(words) > 1 else ""
+        if line.startswith("PING"):
+            connection.sendall(f"PONG {line[5:]}\r\n".encode())
+        elif numeric in LINKS_OVER:
+            return uplinks
+        elif numeric == "364" and len(words) > 4:
+            name, uplink = server_name(words[3]), server_name(words[4])
+            if name and uplink and name != uplink:
+                uplinks[name] = uplink
+    return {}
+
+
+def read_links(connection):
+    """The network's server tree, or {} when the server does not give one."""
     try:
-        family, kind, proto, _, address = socket.getaddrinfo(
-            host, port, socket.AF_INET6, socket.SOCK_STREAM
-        )[0]
+        connection.sendall(b"LINKS\r\n")
+        deadline = time.monotonic() + LINKS_SECONDS
+        return collect_links(read_lines(connection, deadline), connection)
+    except (Failure, OSError):
+        return {}
+
+
+def resolve(host, port):
+    try:
+        found = socket.getaddrinfo(host, port, socket.AF_INET6, socket.SOCK_STREAM)
     except socket.gaierror:
         raise Failure("no AAAA") from None
-    raw = socket.socket(family, kind, proto)
+    return list(dict.fromkeys(info[4][0] for info in found))
+
+
+def connect(host, address, port, deadline):
+    raw = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
     try:
         raw.settimeout(max(deadline - time.monotonic(), 0.001))
-        raw.connect(address)
+        raw.connect((address, port))
     except OSError as error:
         raw.close()
         raise Failure(failure_text("connect", error, deadline)) from None
@@ -122,26 +184,41 @@ def quit_politely(connection):
         pass
 
 
-def probe(host, port, welcome_seconds=WELCOME_SECONDS):
+def failed(error):
+    return Visit({"ok": False, "error": error}, "", {})
+
+
+def visit_address(
+    host, address, port, want_links=False, welcome_seconds=WELCOME_SECONDS
+):
     started = time.monotonic()
     deadline = started + welcome_seconds
     try:
-        connection = connect(host, port, deadline)
+        connection = connect(host, address, port, deadline)
     except Failure as failure:
-        return {"ok": False, "error": str(failure)}
+        return failed(str(failure))
     try:
         nick = random_nick()
         connection.sendall(f"NICK {nick}\r\nUSER {nick} 0 * :{nick}\r\n".encode())
-        await_welcome(connection, deadline)
+        name = await_welcome(connection, read_lines(connection, deadline), deadline)
         elapsed = round(time.monotonic() - started, 1)
+        uplinks = read_links(connection) if want_links else {}
         quit_politely(connection)
-        return {"ok": True, "seconds": elapsed}
+        return Visit({"ok": True, "seconds": elapsed}, name, uplinks)
     except Failure as failure:
-        return {"ok": False, "error": str(failure)}
+        return failed(str(failure))
     except OSError as error:
-        return {"ok": False, "error": f"write: {error.strerror or error}"}
+        return failed(f"write: {error.strerror or error}")
     finally:
         connection.close()
+
+
+def probe(host, port, welcome_seconds=WELCOME_SECONDS):
+    try:
+        address = resolve(host, port)[0]
+    except Failure as failure:
+        return {"ok": False, "error": str(failure)}
+    return visit_address(host, address, port, welcome_seconds=welcome_seconds).result
 
 
 def parse_server(entry):
@@ -157,14 +234,269 @@ def write_body(path, fields, now=None):
     os.replace(temporary, path)
 
 
-def main():
-    path, entries = sys.argv[1], sys.argv[2:]
+def survey_seed(entry, visits):
+    """Visits every address of a seed, asking each for LINKS."""
+    host, port = parse_server(entry)
     try:
-        results = {entry: probe(*parse_server(entry)) for entry in entries}
-        write_body(path, {"results": results})
+        addresses = resolve(host, port)
+    except Failure as failure:
+        return [failed(str(failure))]
+    for address in addresses:
+        visits[address, port] = visit_address(host, address, port, want_links=True)
+    return [visits[address, port] for address in addresses]
+
+
+def seed_result(found):
+    welcomed = [visit.result for visit in found if visit.result["ok"]]
+    return welcomed[0] if welcomed else found[-1].result
+
+
+def visit_name(name, port, visits):
+    try:
+        address = resolve(name, port)[0]
+    except Failure as failure:
+        return {"ok": False, "error": str(failure)}
+    if (address, port) not in visits:
+        visits[address, port] = visit_address(name, address, port)
+    return visits[address, port].result
+
+
+def probe_name(name, ports, visits, results):
+    """The first port the named server welcomes on, as a server, or None."""
+    for port in ports:
+        entry = f"{name}:+{port}"
+        result = visit_name(name, port, visits)
+        results[entry] = result
+        if result["ok"]:
+            return {"entry": entry, "seconds": result["seconds"]}
+    return None
+
+
+class Tree:
+    """How far apart two servers are: hops in the LINKS tree, or without one
+    whether they were found through different seed hosts."""
+
+    def __init__(self, uplinks, origins):
+        self.uplinks = uplinks
+        self.origins = origins
+        self.neighbours = collections.defaultdict(set)
+        for name, uplink in uplinks.items():
+            self.neighbours[name].add(uplink)
+            self.neighbours[uplink].add(name)
+
+    def knows(self, name):
+        return not self.uplinks or name in self.neighbours
+
+    def distance(self, a, b):
+        if not self.uplinks:
+            return int(self.origins.get(a) != self.origins.get(b))
+        hops = {a: 0}
+        queue = collections.deque([a])
+        while queue:
+            name = queue.popleft()
+            for neighbour in self.neighbours.get(name, ()):
+                if neighbour not in hops:
+                    hops[neighbour] = hops[name] + 1
+                    queue.append(neighbour)
+        return hops.get(b, 0)
+
+
+def discover(seeds):
+    """Returns (probe results by entry, welcoming servers by name, the tree)."""
+    visits, results, origins, uplinks = {}, {}, {}, {}
+    for entry in seeds:
+        found = survey_seed(entry, visits)
+        results[entry] = seed_result(found)
+        for visit in found:
+            if visit.name:
+                origins.setdefault(visit.name, parse_server(entry)[0].lower())
+            # A server split from the network lists only its own side.
+            if len(visit.uplinks) > len(uplinks):
+                uplinks = visit.uplinks
+    ports = list(dict.fromkeys(parse_server(entry)[1] for entry in seeds))
+    names = list(dict.fromkeys([*origins, *uplinks, *uplinks.values()]))
+    servers = {}
+    for name in names[:CANDIDATES_MAX]:
+        server = probe_name(name, ports, visits, results)
+        if server:
+            servers[name] = server
+    return results, servers, Tree(uplinks, origins)
+
+
+def pick_slots(servers, tree, count):
+    """One server per slot: the fastest, then each the farthest from those before."""
+    eligible = [name for name in servers if tree.knows(name)] or list(servers)
+    picks = []
+    while eligible and len(picks) < count:
+        unused = [name for name in eligible if name not in picks]
+        if not unused:
+            picks.append(picks[len(picks) % len(eligible)])
+            continue
+        picks.append(
+            min(
+                unused,
+                key=lambda name: (
+                    -min((tree.distance(name, p) for p in picks), default=0),
+                    servers[name]["seconds"],
+                    name,
+                ),
+            )
+        )
+    return picks
+
+
+def spread(picks, tree):
+    pairs = [(a, b) for i, a in enumerate(picks) for b in picks[i + 1 :]]
+    return min((tree.distance(a, b) for a, b in pairs), default=0)
+
+
+def slot_names(previous, count):
+    try:
+        names = [parse_server(slot[0])[0] for slot in previous["slots"]]
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+        return []
+    return names if len(names) == count else []
+
+
+def choose_slots(previous, servers, tree, count, now):
+    """The servers for each slot, or None to leave the previous list in place.
+    The previous choice stands while it is as wide as a fresh one, so latency
+    jitter does not move the bots."""
+    fresh = pick_slots(servers, tree, count)
+    kept = slot_names(previous, count)
+    if not kept or not all(name in servers for name in kept):
+        return fresh
+    if not all(tree.knows(name) for name in kept):
+        recent = now - previous.get("at", 0) < SPLIT_GRACE_SECONDS
+        return None if recent else fresh
+    return kept if spread(kept, tree) >= spread(fresh, tree) else fresh
+
+
+def server_list(picks, servers, tree, seeds, now):
+    def entries(names):
+        listed = [servers[name]["entry"] for name in names]
+        return list(dict.fromkeys([*listed, *seeds]))
+
+    def nearest_to(pick):
+        return sorted(
+            servers,
+            key=lambda name: (
+                name != pick,
+                not tree.knows(name),
+                tree.distance(pick, name),
+                servers[name]["seconds"],
+                name,
+            ),
+        )
+
+    fastest = sorted(servers, key=lambda name: (servers[name]["seconds"], name))
+    return {
+        "at": int(now),
+        "slots": [entries(nearest_to(pick)) for pick in picks],
+        "spare": entries(fastest),
+        "servers": {
+            server["entry"]: {
+                "seconds": server["seconds"],
+                "uplink": tree.uplinks.get(name, ""),
+            }
+            for name, server in servers.items()
+        },
+    }
+
+
+def aws(*arguments):
+    return subprocess.run(
+        ["aws", "s3", "cp", *arguments, "--only-show-errors"],
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=AWS_SECONDS,
+    )
+
+
+def last_line(text):
+    return (text.strip().splitlines() or ["no output"])[-1]
+
+
+def shared_url():
+    return f"s3://{os.environ['EGGDROP_BUCKET']}/{SERVERS_KEY}"
+
+
+def read_shared_list():
+    done = aws(shared_url(), "-")
+    if done.returncode != 0:
+        if "(404)" in done.stderr:
+            return {}
+        raise Failure(f"read: {last_line(done.stderr)}")
+    try:
+        body = json.loads(done.stdout)
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+def publish(path, body):
+    temporary = f"{path}.probe"
+    with open(temporary, "w") as out:
+        json.dump(body, out)
+    try:
+        done = aws(temporary, shared_url())
+        if done.returncode != 0:
+            raise Failure(f"upload: {last_line(done.stderr)}")
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.remove(temporary)
+
+
+def update_server_list(path, slots, seeds, servers, tree):
+    if not servers:
+        raise Failure("no server welcomed")
+    now = time.time()
+    picks = choose_slots(read_shared_list(), servers, tree, slots, now)
+    if picks is not None:
+        publish(path, server_list(picks, servers, tree, seeds, now))
+
+
+def run_probe(servers_path, slots, seeds):
+    """The fields of OUT_FILE: the results, and why the list was not updated."""
+    results, servers, tree = discover(seeds)
+    try:
+        update_server_list(servers_path, slots, seeds, servers, tree)
+    except (Failure, OSError, subprocess.SubprocessError) as error:
+        return {"results": results, "error": str(error)[:ERROR_MAX_CHARS]}
+    return {"results": results}
+
+
+def slot_entries(body, slot):
+    if not 0 <= time.time() - body["at"] < SERVERS_MAX_AGE_SECONDS:
+        return []
+    if slot < 0:
+        return body["spare"]
+    return body["slots"][slot % len(body["slots"])]
+
+
+def print_servers(path, slot):
+    try:
+        with open(path) as source:
+            entries = slot_entries(json.load(source), slot)
+        matches = [ENTRY.match(entry) for entry in entries]
+    except (OSError, ValueError, KeyError, TypeError, ZeroDivisionError):
+        return
+    if matches and all(matches):
+        print(" ".join(f"{m.group(1)} +{m.group(3)}" for m in matches))
+
+
+def main():
+    if sys.argv[1] == "servers":
+        print_servers(sys.argv[2], int(sys.argv[3]))
+        return
+    path, servers_path, slots, seeds = *sys.argv[1:4], sys.argv[4:]
+    try:
+        fields = run_probe(servers_path, int(slots), seeds)
     except Exception as error:  # noqa: BLE001 - any death must reach the status page
-        text = f"{type(error).__name__}: {error}"
-        write_body(path, {"error": text[:ERROR_MAX_CHARS]})
+        fields = {"error": f"{type(error).__name__}: {error}"[:ERROR_MAX_CHARS]}
+    write_body(path, fields)
 
 
 if __name__ == "__main__":

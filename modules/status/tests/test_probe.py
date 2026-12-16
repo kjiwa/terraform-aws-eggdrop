@@ -180,16 +180,20 @@ def test_host_without_aaaa_is_a_failure():
     }
 
 
-def test_main_writes_every_server_in_order(certificate, tmp_path, monkeypatch):
+def test_main_writes_the_results(certificate, tmp_path, monkeypatch):
     server = Server(certificate, welcome)
     out = tmp_path / "probes.json"
     live = f"localhost:+{server.port}"
-    monkeypatch.setattr(sys, "argv", ["probe", str(out), live, "no-aaaa.example:+6697"])
+    result = {live: eggdrop_probe.probe("localhost", server.port)}
+    monkeypatch.setattr(
+        eggdrop_probe,
+        "discover",
+        lambda seeds: (result, {}, eggdrop_probe.Tree({}, {})),
+    )
+    monkeypatch.setattr(sys, "argv", ["probe", str(out), "unused", "2", live])
     eggdrop_probe.main()
     body = json.loads(out.read_text())
-    assert list(body["results"]) == [live, "no-aaaa.example:+6697"]
     assert body["results"][live]["ok"] is True
-    assert body["results"]["no-aaaa.example:+6697"]["error"] == "no AAAA"
     assert isinstance(body["at"], int)
     assert not (tmp_path / "probes.json.tmp").exists()
 
@@ -308,8 +312,9 @@ def test_main_writes_a_top_level_error_when_the_probe_dies(tmp_path, monkeypatch
         raise RuntimeError("disk full")
 
     out = tmp_path / "probes.json"
-    monkeypatch.setattr(eggdrop_probe, "probe", explode)
-    monkeypatch.setattr(sys, "argv", ["probe", str(out), "a.example:+6697"])
+    monkeypatch.setattr(eggdrop_probe, "discover", explode)
+    argv = ["probe", str(out), "unused", "2", "a.example:+6697"]
+    monkeypatch.setattr(sys, "argv", argv)
     eggdrop_probe.main()
     body = json.loads(out.read_text())
     assert body["error"] == "RuntimeError: disk full"
