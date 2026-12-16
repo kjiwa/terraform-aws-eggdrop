@@ -272,24 +272,25 @@ def probe_name(name, ports, visits, results):
     return None
 
 
-class Tree:
-    """How far apart two servers are: hops in the LINKS tree, or without one
-    whether they were found through different seed hosts."""
+class Topology:
+    """How far apart two servers are: hops in the LINKS tree."""
 
-    def __init__(self, uplinks, origins):
+    name = "topology"
+
+    def __init__(self, uplinks):
         self.uplinks = uplinks
-        self.origins = origins
         self.neighbours = collections.defaultdict(set)
         for name, uplink in uplinks.items():
             self.neighbours[name].add(uplink)
             self.neighbours[uplink].add(name)
 
     def knows(self, name):
-        return not self.uplinks or name in self.neighbours
+        return name in self.neighbours
+
+    def uplink(self, name):
+        return self.uplinks.get(name, "")
 
     def distance(self, a, b):
-        if not self.uplinks:
-            return int(self.origins.get(a) != self.origins.get(b))
         hops = {a: 0}
         queue = collections.deque([a])
         while queue:
@@ -299,6 +300,25 @@ class Tree:
                     hops[neighbour] = hops[name] + 1
                     queue.append(neighbour)
         return hops.get(b, 0)
+
+
+class Seeds:
+    """How far apart two servers are, on a network that hides LINKS: whether
+    they were found through different seed hosts."""
+
+    name = "seeds"
+
+    def __init__(self, origins):
+        self.origins = origins
+
+    def knows(self, name):
+        return True
+
+    def uplink(self, name):
+        return ""
+
+    def distance(self, a, b):
+        return int(self.origins.get(a) != self.origins.get(b))
 
 
 def discover(seeds):
@@ -320,7 +340,7 @@ def discover(seeds):
         server = probe_name(name, ports, visits, results)
         if server:
             servers[name] = server
-    return results, servers, Tree(uplinks, origins)
+    return results, servers, Topology(uplinks) if uplinks else Seeds(origins)
 
 
 def pick_slots(servers, tree, count, keep=()):
@@ -397,7 +417,7 @@ def server_list(picks, servers, tree, seeds, now):
         "servers": {
             server["entry"]: {
                 "seconds": server["seconds"],
-                "uplink": tree.uplinks.get(name, ""),
+                "uplink": tree.uplink(name),
             }
             for name, server in servers.items()
         },

@@ -188,7 +188,7 @@ def test_main_writes_the_results(certificate, tmp_path, monkeypatch):
     monkeypatch.setattr(
         eggdrop_probe,
         "discover",
-        lambda seeds: (result, {}, eggdrop_probe.Tree({}, {})),
+        lambda seeds: (result, {}, eggdrop_probe.Seeds({})),
     )
     monkeypatch.setattr(sys, "argv", ["probe", str(out), "unused", "2", live])
     eggdrop_probe.main()

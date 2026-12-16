@@ -45,7 +45,7 @@ def found(seconds=SECONDS):
 
 
 def tree():
-    return eggdrop_probe.Tree(UPLINKS, {})
+    return eggdrop_probe.Topology(UPLINKS)
 
 
 def test_two_slots_land_on_opposite_sides_of_the_hub_link():
@@ -60,8 +60,8 @@ def test_distance_counts_hops_through_hubs():
 
 
 def test_without_links_distance_is_whether_the_seed_hosts_differ():
-    flat = eggdrop_probe.Tree(
-        {}, {"a.example": "us.example", "b.example": "us.example", "c.example": "eu"}
+    flat = eggdrop_probe.Seeds(
+        {"a.example": "us.example", "b.example": "us.example", "c.example": "eu"}
     )
     assert flat.distance("a.example", "b.example") == 0
     assert flat.distance("a.example", "c.example") == 1
@@ -167,7 +167,7 @@ def split_tree():
     nordic = {
         k: v for k, v in UPLINKS.items() if "choopa" not in k and "mzima" not in k
     }
-    return eggdrop_probe.Tree(nordic, {})
+    return eggdrop_probe.Topology(nordic)
 
 
 def test_a_split_defers_the_choice():
