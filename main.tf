@@ -7,7 +7,6 @@ module "network" {
   source = "./modules/network"
 
   irc_ports    = toset([for server in var.irc_servers : server.port])
-  irc_hosts    = toset([for server in var.irc_servers : server.host])
   ipv4_enabled = var.ipv4_enabled
   ident        = var.ident
 }
