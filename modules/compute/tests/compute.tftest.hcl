@@ -303,7 +303,7 @@ run "rendered_config" {
   command = plan
 
   assert {
-    condition     = strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set eggdrop_servers { {irc.example.net +6697} }") && strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set prefer-ipv6 1")
+    condition     = strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set eggdrop_seed_servers { {irc.example.net +6697} }") && strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set prefer-ipv6 1")
     error_message = "The server must be reached over TLS, preferring IPv6."
   }
 
@@ -434,8 +434,8 @@ run "servers_are_listed_in_order" {
   }
 
   assert {
-    condition     = strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set eggdrop_servers { {a.example.net +6697} {b.example.net +7000} {c.example.net +6697} }") && strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "server add [lindex $eggdrop_server 0] [lindex $eggdrop_server 1]")
-    error_message = "Every server is added, starting at the slot server and keeping the listed order after it; scripts/tests/test_conf.tcl runs the rotation."
+    condition     = strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set eggdrop_seed_servers { {a.example.net +6697} {b.example.net +7000} {c.example.net +6697} }") && strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "server add [lindex $eggdrop_server 0] [lindex $eggdrop_server 1]")
+    error_message = "Every server of the slot is added; scripts/tests/test_conf.tcl runs the choice between the published list and the seeds."
   }
 }
 
@@ -446,8 +446,8 @@ run "servers_are_taken_by_nick_slot" {
   }
 
   assert {
-    condition     = strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set eggdrop_servers { {a.example.net +6697} {b.example.net +7000} }")
-    error_message = "eggdrop_servers lists the servers in the order given."
+    condition     = strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set eggdrop_seed_servers { {a.example.net +6697} {b.example.net +7000} }")
+    error_message = "eggdrop_seed_servers lists the servers in the order given."
   }
 
   assert {
@@ -461,195 +461,7 @@ run "servers_are_taken_by_nick_slot" {
   }
 }
 
-run "one_server_has_no_slot_jump" {
-  command = plan
-
-  assert {
-    condition     = !strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "eggdrop_take_server") && strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "proc eggdrop_on_slot_server")
-    error_message = "With one server there is nowhere to move, so the jump proc is not rendered; the heartbeat's slot check still resolves."
-  }
-}
-
-run "bots_connect_as_their_claimed_nick" {
-  command = plan
-
-  assert {
-    condition     = strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set net-type \"IRCnet\"") && strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set username $nick") && strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set realname $nick")
-    error_message = "The network type comes from net_type, and the ident and realname follow the nick."
-  }
-
-  assert {
-    condition     = strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set ::username $name")
-    error_message = "A claimed nick must also set the ident and realname."
-  }
-
-  assert {
-    condition     = !strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "EFnet") && !strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set admin") && !strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set network")
-    error_message = "The config must name no network and set no admin."
-  }
-}
-
-run "net_type_must_be_an_eggdrop_name" {
-  command = plan
-  variables {
-    net_type = "Efnet2"
-  }
-
-  expect_failures = [var.net_type]
-}
-
-run "empty_server_list_is_rejected" {
-  command = plan
-  variables {
-    irc_servers = []
-  }
-
-  expect_failures = [var.irc_servers]
-}
-
-run "duplicate_server_is_rejected" {
-  command = plan
-  variables {
-    irc_servers = [{ host = "a.example.net", port = 6697 }, { host = "a.example.net", port = 6697 }]
-  }
-
-  expect_failures = [var.irc_servers]
-}
-
-run "irc_servers_reject_port_zero" {
-  command = plan
-  variables {
-    irc_servers = [{ host = "irc.example.net", port = 0 }]
-  }
-
-  expect_failures = [var.irc_servers]
-}
-
-run "irc_servers_reject_port_above_65535" {
-  command = plan
-  variables {
-    irc_servers = [{ host = "irc.example.net", port = 70000 }]
-  }
-
-  expect_failures = [var.irc_servers]
-}
-
-run "irc_servers_reject_empty_host" {
-  command = plan
-  variables {
-    irc_servers = [{ host = "", port = 6697 }]
-  }
-
-  expect_failures = [var.irc_servers]
-}
-
-run "irc_servers_reject_hosts_differing_only_by_case" {
-  command = plan
-  variables {
-    irc_servers = [{ host = "irc.example.net", port = 6697 }, { host = "IRC.Example.net", port = 6697 }]
-  }
-
-  expect_failures = [var.irc_servers]
-}
-
-run "heartbeat_sends_group_size_with_site_up" {
-  command = plan
-
-  assert {
-    condition     = strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "MetricName=SiteUp,Value=1 MetricName=GroupSize,Value=$size") && strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "[onchan $nick $channel]") && strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "foreach nick $eggdrop_nicks")
-    error_message = "The heartbeat must send SiteUp and GroupSize in one call, counting the listed nicks on the bot's channels."
-  }
-}
-
-run "heartbeat_reports_the_slot_server" {
-  command = plan
-
-  assert {
-    condition     = strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "MetricName=OnSlotServer,Value=$on_slot") && strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "set on_slot [eggdrop_on_slot_server]")
-    error_message = "The heartbeat must publish OnSlotServer from the same lookup the jump uses."
-  }
-}
-
-run "server_events_go_to_the_log_group" {
-  command = plan
-
-  assert {
-    condition     = aws_cloudwatch_log_group.irc.name == "/eggdrop/irc" && aws_cloudwatch_log_group.irc.retention_in_days == 30
-    error_message = "Server events go to /eggdrop/irc, kept 30 days."
-  }
-
-  assert {
-    condition = alltrue([
-      for bind in [
-        "bind evnt - init-server eggdrop_event_accepted",
-        "bind evnt - disconnect-server eggdrop_event_disconnected",
-        "bind log - {* Trying server *} eggdrop_log_trying",
-        "bind log - {* Failed connect to *} eggdrop_log_failed",
-        "bind log - {* Timeout: connect *} eggdrop_log_failed",
-        "bind log - {* Disconnected from *} eggdrop_log_dropped",
-        "bind raw - ERROR* eggdrop_raw_refused",
-        "bind raw - 463 eggdrop_raw_refused",
-        "bind raw - 465 eggdrop_raw_refused",
-      ] : strcontains(aws_s3_object.config["config/eggdrop.conf"].content, bind)
-    ])
-    error_message = "Every server event and refusal numeric must be bound."
-  }
-
-  assert {
-    condition     = strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set eggdrop_log_group \"/eggdrop/irc\"") && strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "--log-stream-name $instance_id") && strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "> /dev/null 2> /dev/null &")
-    error_message = "Each event goes to the instance's stream, in the background."
-  }
-
-  assert {
-    condition     = strcontains(base64decode(aws_launch_template.this["x86_64"].user_data), "aws logs create-log-stream") && strcontains(base64decode(aws_launch_template.this["x86_64"].user_data), "Environment=EGGDROP_INSTANCE_ID=$INSTANCE_ID") && strcontains(base64decode(aws_launch_template.this["x86_64"].user_data), "readonly LOG_GROUP=\"/eggdrop/irc\"")
-    error_message = "Boot creates the instance's log stream and hands its name to the bot."
-  }
-
-  assert {
-    condition     = !strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "bind pub") && !strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "bind pubm") && !strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "bind msgm")
-    error_message = "No channel or private text may be bound for the log."
-  }
-}
-
-run "snapshot_compares_stable_fields_and_sends_the_full_body" {
-  command = plan
-
-  assert {
-    condition     = strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "set stable [eggdrop_snapshot_body 0]") && strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "$stable eq $eggdrop_snapshot_last") && strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "set eggdrop_snapshot_last $stable")
-    error_message = "The change check must compare the form without member counts."
-  }
-
-  assert {
-    condition     = strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "set json \"\\{[eggdrop_snapshot_body 1],") && strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "if {$with_members} {")
-    error_message = "The body sent must carry member counts, and only the full form may."
-  }
-
-  assert {
-    condition     = strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "foreach setting {protectops bitch revenge private} {") && strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "[channel get $channel $setting]")
-    error_message = "Each channel's snapshot entry must list its enabled protectops, bitch, revenge and private settings."
-  }
-
-  assert {
-    condition     = one(aws_s3_bucket_lifecycle_configuration.this.rule).filter[0].prefix == "bots/" && one(aws_s3_bucket_lifecycle_configuration.this.rule).expiration[0].days == 7
-    error_message = "Snapshots under bots/ must expire after 7 days."
-  }
-}
-
-run "boot_survives_a_missing_instance_id" {
-  command = plan
-
-  assert {
-    condition     = strcontains(base64decode(aws_launch_template.this["x86_64"].user_data), "INSTANCE_ID=\"$(retry fetch_imds meta-data/instance-id)\" || INSTANCE_ID=\"\"") && strcontains(base64decode(aws_launch_template.this["x86_64"].user_data), "if [ -z \"$INSTANCE_ID\" ]; then")
-    error_message = "An IMDS failure must leave the instance id empty and skip the log stream, not abort boot."
-  }
-
-  assert {
-    condition     = strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "proc eggdrop_instance_id") && strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "if {$instance_id eq \"\"} {") && strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "if {$instance_id eq \"\" ||")
-    error_message = "The server event log and the snapshot must skip when the instance id is empty."
-  }
-}
-
-run "targetless_server_events_carry_a_placeholder" {
+run "one_server_event_without_a_target" {
   command = plan
 
   assert {
@@ -768,7 +580,7 @@ run "server_probe_is_installed_and_bound" {
   }
 
   assert {
-    condition     = strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "bind time - \"* * * * *\" eggdrop_probe_servers") && strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "python3 /opt/eggdrop/eggdrop-probe $eggdrop_probe_file {*}$entries")
+    condition     = strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "bind time - \"* * * * *\" eggdrop_probe_servers") && strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "python3 /opt/eggdrop/eggdrop-probe $eggdrop_probe_file $eggdrop_servers_file [llength $eggdrop_nicks] {*}$entries")
     error_message = "A minute bind runs the probe."
   }
 

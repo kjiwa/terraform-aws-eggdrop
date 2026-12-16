@@ -16,7 +16,8 @@ proc check {name want got} {
 # A bot with the given conf. slot is the content of slot.tcl, or empty for none.
 # state is a dict: botnick, serveraddress, online, peers (opped nicks),
 # present (nicks on the channel), joined (is the bot in the channel asked about),
-# anyjoined (is it in any channel), instance_id (empty for none).
+# anyjoined (is it in any channel), instance_id (empty for none), discovered
+# (slot to the line the probe prints for it; absent for no server list file).
 proc boot {conf slot {state {}}} {
   global dir
   file delete -force slot.tcl
@@ -49,7 +50,15 @@ proc boot {conf slot {state {}}} {
     proc console {args} {lappend ::calls [list console {*}$args]}
     proc isbotnick {nick} {string equal -nocase $nick $::botnick}
     proc jump {args} {lappend ::calls [list jump {*}$args]}
-    proc exec {args} {lappend ::calls [list exec {*}$args]; return ""}
+    set discovered {}
+    proc exec {args} {
+      if {[lindex $args 2] eq "servers"} {
+        set slot [lindex $args 4]
+        return [expr {[dict exists $::discovered $slot] ? [dict get $::discovered $slot] : ""}]
+      }
+      lappend ::calls [list exec {*}$args]
+      return ""
+    }
     proc eggdrop_up {} {expr {${::server-online} > 0}}
     rename source real_source
     proc source {path} {
@@ -69,7 +78,9 @@ proc boot {conf slot {state {}}} {
     set ::anyjoined 1
     set ::server-online 0
     set ::eggdrop_region us-west-2
+    set ::eggdrop_servers_file servers.json
   }
+  file delete -force servers.json
   dict set defaults online 0
   foreach {key value} [dict merge $defaults $state] {
     switch -- $key {
@@ -83,6 +94,10 @@ proc boot {conf slot {state {}}} {
       present {$i eval [list set ::present $value]}
       joined {$i eval [list set ::joined $value]}
       anyjoined {$i eval [list set ::anyjoined $value]}
+      discovered {
+        close [open servers.json w]
+        $i eval [list set ::discovered $value]
+      }
       instance_id {
         if {$value eq ""} {
           $i eval {unset ::env(EGGDROP_INSTANCE_ID)}
@@ -121,7 +136,7 @@ check "slot 1: altnick keeps the first nick" naju? [$i eval {set altnick}]
 check "slot 1: servers rotated" \
   {{b.example.net +7000} {c.example.net +6697} {a.example.net +6697}} [servers $i]
 check "slot 1: canonical list unchanged" \
-  {{a.example.net +6697} {b.example.net +7000} {c.example.net +6697}} [list {*}[$i eval {set eggdrop_servers}]]
+  {{a.example.net +6697} {b.example.net +7000} {c.example.net +6697}} [list {*}[$i eval {set eggdrop_seed_servers}]]
 
 set i [boot two_by_three "set eggdrop_boot_slot 0"]
 check "slot 0: nick" naju [$i eval {set nick}]
@@ -284,6 +299,36 @@ set i [boot two_by_three "set eggdrop_boot_slot 1" {botnick zera serveraddress b
 check "jump: already on the slot server" {} [take $i 3]
 set i [boot two_by_three "" {botnick naju? serveraddress a.example.net:+6697 online 99000 peers {zera}}]
 check "jump: no listed name, no jump" {} [take $i 0]
+
+# A published server list replaces the seeds, per slot.
+set lists {0 {us.example.net +6697 us2.example.net +9999} 1 {eu.example.net +6697 eu2.example.net +6697} -1 {any.example.net +6697}}
+set i [boot one_server "set eggdrop_boot_slot 1" [list discovered $lists]]
+check "discovered: slot 1 boots on its list" {{eu.example.net +6697} {eu2.example.net +6697}} [servers $i]
+set i [boot one_server "" [list discovered $lists]]
+check "discovered: a spare boots on the spare list" {{any.example.net +6697}} [servers $i]
+set i [boot one_server "set eggdrop_boot_server 1" [list discovered $lists]]
+check "discovered: a spare for a retiring peer takes its slot's list" {{eu.example.net +6697} {eu2.example.net +6697}} [servers $i]
+foreach {label line} {empty {} odd {eu.example.net} injected {[exit] +6697} no-port {eu.example.net 6697}} {
+  set i [boot two_by_three "set eggdrop_boot_slot 1" [list discovered [dict create 1 $line]]]
+  check "discovered ($label): the seeds" \
+    {{b.example.net +7000} {c.example.net +6697} {a.example.net +6697}} [servers $i]
+}
+set i [boot one_server "" [list botnick naju serveraddress eu.example.net:+6697 online 99000 peers {zera} discovered $lists]]
+check "discovered: jumps to its slot server" {{jump us.example.net +6697}} [take $i 0]
+set i [boot one_server "" [list botnick zera serveraddress eu.example.net:+6697 online 99000 peers {naju} discovered $lists]]
+check "discovered: stays when already on it" {} [take $i 1]
+$i eval {set ::discovered {1 {new.example.net +6697 eu.example.net +6697}}}
+file mtime servers.json [expr {[file mtime servers.json] + 5}]
+check "discovered: a rewritten list moves the slot server" {{jump new.example.net +6697}} [take $i 1]
+set i [boot one_server "" {botnick naju serveraddress x.example.net:+6697 online 99000 peers {zera}}]
+check "one seed, no list: nowhere to jump" {} [take $i 0]
+
+set i [boot two_by_three "" {botnick zera online 99000}]
+$i eval {eggdrop_probe_servers 01 0 0 0 0}
+check "the probe gets the list file, the slot count and the seeds" \
+  {servers.json 2 a.example.net:+6697 b.example.net:+7000 c.example.net:+6697} \
+  [lrange [lindex [calls $i] 0] 4 8]
+file delete servers.json
 
 # Eggdrop points a joining console at one channel, so the terminal's, which the
 # journal records, is reset to all of them.

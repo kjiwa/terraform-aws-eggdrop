@@ -48,6 +48,20 @@ read_object() {
   return 1
 }
 
+# The server list the config connects to. A failed read keeps the last copy.
+fetch_servers() {
+  if ! _fetch_body="$(read_object servers.json)"; then
+    log "could not read the server list"
+    return 0
+  fi
+  if [ -z "$_fetch_body" ]; then
+    rm -f "$1"
+    return 0
+  fi
+  printf '%s' "$_fetch_body" >"$1.slot.tmp"
+  mv "$1.slot.tmp" "$1"
+}
+
 is_number() {
   case "$1" in
   '' | *[!0-9]*) return 1 ;;
@@ -226,6 +240,7 @@ main() {
     log "no instance id or bucket; booting as a spare"
     return 0
   fi
+  fetch_servers "$(dirname -- "$_main_file")/servers.json"
   if ! _main_choice="$(choose_slot "$_main_asg" "$@")"; then
     log "could not read the group or its snapshots; booting as a spare"
     return 0

@@ -73,14 +73,59 @@ set prefer-ipv6 1
 
 # Eggdrop's default is 60 s. A dead entry costs 20 s of failover time, not 60.
 set server-timeout 20
-set eggdrop_servers {%{ for server in irc_servers } {${server.host} +${server.port}}%{ endfor } }
+set eggdrop_seed_servers {%{ for server in irc_servers } {${server.host} +${server.port}}%{ endfor } }
 
-# The slot server first, the rest in listed order as failover.
-set eggdrop_first_server [expr {max($eggdrop_boot_slot, $eggdrop_boot_server, 0) % [llength $eggdrop_servers]}]
-foreach eggdrop_server [concat [lrange $eggdrop_servers $eggdrop_first_server end] [lrange $eggdrop_servers 0 [expr {$eggdrop_first_server - 1}]]] {
+# The daily probe's list of servers per slot. The slot script fetches it at
+# boot and config-sync each minute.
+if {![info exists eggdrop_servers_file]} {
+  set eggdrop_servers_file "/opt/eggdrop/servers.json"
+}
+set eggdrop_discovered {}
+
+proc eggdrop_parse_servers {words} {
+  if {![regexp {^[A-Za-z0-9.-]+ \+[0-9]+( [A-Za-z0-9.-]+ \+[0-9]+)*$} $words]} {
+    return {}
+  }
+  set servers {}
+  foreach {host port} [split $words] {
+    lappend servers [list $host $port]
+  }
+  return $servers
+}
+
+# Read once per slot and version of the file: the minute binds ask often.
+proc eggdrop_discovered_servers {slot} {
+  global eggdrop_servers_file eggdrop_discovered
+  if {[catch {file mtime $eggdrop_servers_file} mtime]} {
+    return {}
+  }
+  if {[dict exists $eggdrop_discovered $slot $mtime]} {
+    return [dict get $eggdrop_discovered $slot $mtime]
+  }
+  set servers {}
+  if {![catch {exec python3 /opt/eggdrop/eggdrop-probe servers $eggdrop_servers_file $slot} words]} {
+    set servers [eggdrop_parse_servers $words]
+  }
+  dict set eggdrop_discovered $slot [dict create $mtime $servers]
+  return $servers
+}
+
+# The servers of a slot, its own first and the rest as failover. -1 is a bot
+# with no slot. Until a probe has run, the seeds in listed order from the slot's.
+proc eggdrop_server_list {slot} {
+  global eggdrop_seed_servers
+  set servers [eggdrop_discovered_servers $slot]
+  if {[llength $servers] > 0} {
+    return $servers
+  }
+  set first [expr {max($slot, 0) % [llength $eggdrop_seed_servers]}]
+  return [concat [lrange $eggdrop_seed_servers $first end] [lrange $eggdrop_seed_servers 0 [expr {$first - 1}]]]
+}
+
+foreach eggdrop_server [eggdrop_server_list [expr {max($eggdrop_boot_slot, $eggdrop_boot_server)}]] {
   server add [lindex $eggdrop_server 0] [lindex $eggdrop_server 1]
 }
-unset eggdrop_first_server eggdrop_server
+unset -nocomplain eggdrop_server
 
 set eggdrop_log_group "${log_group}"
 
@@ -413,9 +458,10 @@ proc eggdrop_claim_nick {minute hour day month year} {
 }
 bind time - "* * * * *" eggdrop_claim_nick
 
-# The bot wearing eggdrop_nicks[i] belongs on eggdrop_servers[i mod length], so
-# one server outage leaves the other bots opped. eggdrop_slot is -1 for a bot
-# with no listed name; eggdrop_slot_server is empty for it and for a single
+# The bot wearing eggdrop_nicks[i] belongs on the first server of slot i, which
+# the probe puts on a different side of the network from the other slots', so a
+# split or a server outage leaves the other bots opped. eggdrop_slot is -1 for a
+# bot with no listed name; eggdrop_slot_server is empty for it and for a single
 # server, where there is nothing to be on or off.
 proc eggdrop_slot {} {
   global eggdrop_nicks botnick
@@ -423,12 +469,15 @@ proc eggdrop_slot {} {
 }
 
 proc eggdrop_slot_server {} {
-  global eggdrop_servers
   set slot [eggdrop_slot]
-  if {$slot < 0 || [llength $eggdrop_servers] < 2} {
+  if {$slot < 0} {
     return ""
   }
-  return [lindex $eggdrop_servers [expr {$slot % [llength $eggdrop_servers]}]]
+  set servers [eggdrop_server_list $slot]
+  if {[llength $servers] < 2} {
+    return ""
+  }
+  return [lindex $servers 0]
 }
 
 # 1 when the bot is on its slot server or has none.
@@ -441,7 +490,6 @@ proc eggdrop_on_slot_server {} {
   return [string equal -nocase $::serveraddress "$host:$port"]
 }
 
-%{ if length(irc_servers) > 1 ~}
 # A bot jumps only on minutes whose number mod the bot count is its slot, so
 # two bots never jump together, at most once per ${slot_gate_seconds} s, and only while another
 # listed bot is opped wherever this one is: moving never drops the last op. A
@@ -490,9 +538,8 @@ proc eggdrop_take_server {minute hour day month year} {
 }
 bind time - "* * * * *" eggdrop_take_server
 
-%{ endif ~}
-# Whether each listed server welcomes this bot is probed once a day and kept
-# in eggdrop_probe_file for the snapshot. A probe never joins a channel. It runs
+# Once a day the probe finds the network's servers from the seeds, publishes
+# each slot's, and keeps its results in eggdrop_probe_file for the snapshot. A probe never joins a channel. It runs
 # in the background so PING replies are not blocked, on the bot's own slot
 # minute, and only once the bot has been online 10 min; eggdrop_probe_started
 # holds a probe that wrote nothing back for an hour.
@@ -515,7 +562,7 @@ proc eggdrop_probes_json {} {
 }
 
 proc eggdrop_probe_servers {minute hour day month year} {
-  global eggdrop_nicks eggdrop_servers eggdrop_probe_file eggdrop_probe_started
+  global eggdrop_nicks eggdrop_seed_servers eggdrop_servers_file eggdrop_probe_file eggdrop_probe_started
   set now [unixtime]
   if {![eggdrop_up] || [eggdrop_slot] < 0 || $now - [set ::server-online] < 600} {
     return
@@ -531,12 +578,12 @@ proc eggdrop_probe_servers {minute hour day month year} {
   }
   set eggdrop_probe_started $now
   set entries {}
-  foreach server $eggdrop_servers {
+  foreach server $eggdrop_seed_servers {
     lassign $server host port
     lappend entries "$host:$port"
   }
   if {[catch {
-    exec python3 /opt/eggdrop/eggdrop-probe $eggdrop_probe_file {*}$entries \
+    exec python3 /opt/eggdrop/eggdrop-probe $eggdrop_probe_file $eggdrop_servers_file [llength $eggdrop_nicks] {*}$entries \
       > /dev/null 2> /dev/null &
   } reason]} {
     eggdrop_server_event probe_failed "" "exec: $reason"
