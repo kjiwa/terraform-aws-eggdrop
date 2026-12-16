@@ -22,6 +22,7 @@ proc boot {{earlier_procs {}}} {
     set bound {}
     set timers {}
     set chattrs {}
+    set rechecks {}
     set chancalls {}
     set killed {}
     set pushed {}
@@ -107,7 +108,10 @@ proc boot {{earlier_procs {}}} {
     }
     proc deluser {handle} {dict unset ::hosts $handle}
     proc adduser {handle mask} {dict set ::hosts $handle [list $mask]}
-    proc setuser {handle type mask} {dict with ::hosts {lappend $handle $mask}}
+    proc setuser {handle type mask} {
+      lappend ::rechecks [list $handle [lsearch -all -inline -index 0 $::chattrs $handle]]
+      dict with ::hosts {lappend $handle $mask}
+    }
     proc chattr {handle flags channel} {lappend ::chattrs [list $handle $flags $channel]}
     set chansettings {#guarded {protectops 1 bitch 1 revenge 1 private 0 ban-time 120} #plain {protectops 0 bitch 0 revenge 0 private 0 ban-time 120} #secret {protectops 1 bitch 1 revenge 1 private 0 ban-time 120}}
     proc channel {args} {
@@ -171,6 +175,16 @@ check "a rehash from v0.19.0 leaves only the coordinator bound" eggdrop_userfile
   [handlers $upgraded evnt userfile-loaded]
 
 set grants [$i eval {set chattrs}]
+# Eggdrop rechecks a handle's channel members on every setuser HOSTS, and +bitch
+# deops those without +o.
+set rechecks [$i eval {set rechecks}]
+check "every handle with several masks gets the later ones" {bob peers} \
+  [lsort -unique [lmap recheck $rechecks {lindex $recheck 0}]]
+foreach recheck $rechecks {
+  lassign $recheck handle held
+  check "$handle holds all its grants when a later mask is added" \
+    [lsearch -all -inline -index 0 $grants $handle] $held
+}
 check "peers are friends, masters and ops in every channel" \
   {{peers |+fmao #guarded} {peers |+fmao #plain} {peers |+fmao #secret}} \
   [lsearch -all -inline -index 0 $grants peers]

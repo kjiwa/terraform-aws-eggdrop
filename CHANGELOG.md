@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.19.5
+
+Upgrading: no input changes. The plan changes `config/eggdrop.tcl` and no instance; running bots reload the roster in place within a minute.
+
+### Fixed
+
+- A roster load deopped opped members of a `bitch` channel whose handle has more than one mask, the other bots included, and could leave a bot without ops. Eggdrop rechecks a handle's members when a mask is added, and the load added later masks before granting the handle's flags. It now adds them after.
+
 ## v0.19.4
 
 Upgrading: no input changes. The plan changes `config/eggdrop.conf` and the launch templates, and refreshes the instances one at a time.
