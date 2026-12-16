@@ -114,12 +114,16 @@ proc eggdrop_discovered_servers {slot} {
 }
 
 # The servers of a slot, its own first and the rest as failover. -1 is a bot
-# with no slot. Until a probe has run, the seeds in listed order from the slot's.
+# with no slot. Until a probe has run, and always with a static spread, the
+# seeds in listed order from the slot's: a published static list could hold
+# entries that irc_servers no longer does.
 proc eggdrop_server_list {slot} {
-  global eggdrop_seed_servers
-  set servers [eggdrop_discovered_servers $slot]
-  if {[llength $servers] > 0} {
-    return $servers
+  global eggdrop_seed_servers eggdrop_server_spread
+  if {$eggdrop_server_spread ne "static"} {
+    set servers [eggdrop_discovered_servers $slot]
+    if {[llength $servers] > 0} {
+      return $servers
+    }
   }
   set first [expr {max($slot, 0) % [llength $eggdrop_seed_servers]}]
   return [concat [lrange $eggdrop_seed_servers $first end] [lrange $eggdrop_seed_servers 0 [expr {$first - 1}]]]

@@ -413,7 +413,11 @@ def without_links(monkeypatch):
 
 
 def store(directory, age, **fields):
-    body = {**previous(["b.example", "a.example"], at=int(time.time()) - age), **fields}
+    body = {
+        **previous(["b.example", "a.example"], at=int(time.time()) - age),
+        "spare": SEEDS,
+        **fields,
+    }
     (directory / "stored.json").write_text(json.dumps(body))
     return body
 
@@ -453,6 +457,29 @@ def test_links_failing_past_the_grace_falls_back_to_seeds(bucket, monkeypatch):
     assert json.loads(servers.read_text())["spread"] == "seeds"
 
 
+@pytest.mark.parametrize(
+    "fields",
+    [{"spare": ["irc.other.example:+6697"]}, {"slots": [["a.example:+6697"]]}],
+    ids=["other-seeds", "other-slot-count"],
+)
+def test_links_grace_does_not_hold_a_list_for_another_configuration(
+    bucket, monkeypatch, fields
+):
+    store(bucket, age=86400, spread="topology", **fields)
+    without_links(monkeypatch)
+    body, servers = run_probe(bucket, monkeypatch)
+    assert "error" not in body
+    assert json.loads(servers.read_text())["spread"] == "seeds"
+
+
+def test_an_unnamed_list_with_uplinks_is_topology(bucket, monkeypatch):
+    stored = store(bucket, age=86400, servers={"a.example:+6697": {"uplink": "se.hub"}})
+    without_links(monkeypatch)
+    body, _ = run_probe(bucket, monkeypatch)
+    assert body["error"] == "LINKS gave no tree"
+    assert json.loads((bucket / "stored.json").read_text()) == stored
+
+
 def test_explicit_topology_never_falls_back(bucket, monkeypatch):
     without_links(monkeypatch)
     body, servers = run_probe(bucket, monkeypatch, "topology")
@@ -473,7 +500,7 @@ def test_explicit_seeds_ignores_links(bucket, monkeypatch):
 
 def test_explicit_seeds_spreads_over_the_seed_hosts():
     origins = {"a.example": "us", "b.example": "us", "c.example": "eu"}
-    strategy = eggdrop_probe.spread_strategy("seeds", {}, origins, {}, NOW)
+    strategy = eggdrop_probe.spread_strategy("seeds", {}, origins, hold=False)
     seconds = {"a.example": 0.1, "b.example": 0.2, "c.example": 2.0}
     assert eggdrop_probe.pick_slots(found(seconds), strategy, 2) == [
         "a.example",

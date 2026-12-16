@@ -324,14 +324,33 @@ class Seeds:
         return int(self.origins.get(a) != self.origins.get(b))
 
 
-def spread_strategy(requested, uplinks, origins, previous, now):
+def recorded_spread(previous):
+    """The strategy that chose a published list, or None when it cannot be told.
+    Only a list chosen over the tree has uplinks."""
+    if "spread" in previous:
+        return previous["spread"]
+    servers = previous.get("servers")
+    listed = servers.values() if isinstance(servers, dict) else ()
+    linked = any(isinstance(s, dict) and s.get("uplink") for s in listed)
+    return "topology" if linked else None
+
+
+def tree_list_holds(previous, seeds, count, now):
+    """Whether a LINKS that gave nothing should leave the published list alone."""
+    return (
+        recorded_spread(previous) == "topology"
+        and now - previous.get("at", 0) < SPLIT_GRACE_SECONDS
+        and len(slot_names(previous, count)) == count
+        and set(seeds) <= set(previous.get("spare") or ())
+    )
+
+
+def spread_strategy(requested, uplinks, origins, hold):
     if requested == "seeds":
         return Seeds(origins)
     if uplinks:
         return Topology(uplinks)
-    # One failed LINKS must not re-spread a list that was chosen over the tree.
-    recent = now - previous.get("at", 0) < SPLIT_GRACE_SECONDS
-    if requested == "topology" or (previous.get("spread") == "topology" and recent):
+    if requested == "topology" or hold:
         raise Failure("LINKS gave no tree")
     return Seeds(origins)
 
@@ -400,8 +419,7 @@ def choose_slots(previous, servers, strategy, count, now):
     a fresh one, so latency jitter and one dead server do not move the others."""
     fresh = pick_slots(servers, strategy, count)
     kept = slot_names(previous, count)
-    # A list from v0.20.0 does not name its strategy.
-    if not kept or previous.get("spread", strategy.name) != strategy.name:
+    if not kept or recorded_spread(previous) not in (None, strategy.name):
         return fresh
     missing = not all(strategy.knows(name) for name in kept)
     if missing and now - previous.get("at", 0) < SPLIT_GRACE_SECONDS:
@@ -506,7 +524,8 @@ def update_server_list(path, slots, seeds, discovered, requested):
         raise Failure("no server welcomed")
     now = time.time()
     previous = read_shared_list()
-    strategy = spread_strategy(requested, uplinks, origins, previous, now)
+    hold = tree_list_holds(previous, seeds, slots, now)
+    strategy = spread_strategy(requested, uplinks, origins, hold)
     picks = choose_slots(previous, servers, strategy, slots, now)
     if picks is not None:
         publish(path, server_list(picks, servers, strategy, seeds, now))

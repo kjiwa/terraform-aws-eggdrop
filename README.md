@@ -46,7 +46,8 @@ See `examples/minimal`. Pin a literal `?ref=vX.Y.Z`; before 1.0 a minor release 
 | --- | --- |
 | `domain_name`, `zone_id` | Apex domain for the status page and its Route 53 zone. |
 | `alert_email` | Receives the DOWN and RECOVERED emails. |
-| `irc_servers` | List of `{ host, port = 6697 }`: round-robin names or servers of one IRC network, 1 to 50 unique pairs. These are the seeds the bots [discover the network's servers](#server-discovery) from, and the ports they probe. TLS over IPv6, so the network needs servers with AAAA records unless `ipv4_enabled`. Egress opens once per distinct port. |
+| `irc_servers` | List of `{ host, port = 6697 }`: round-robin names or servers of one IRC network, 1 to 50 unique pairs. These are the seeds the bots [discover the network's servers](#server-discovery) from and the ports they probe, or with `server_spread = "static"` the servers themselves. TLS over IPv6, so the network needs servers with AAAA records unless `ipv4_enabled`. Egress opens once per distinct port. |
+| `server_spread` | `topology`, `seeds` or `static`: how the bots [spread over the network's servers](#server-discovery). Default null, which uses `topology` where the network answers `LINKS` and `seeds` where it does not. |
 | `net_type` | Eggdrop's `net-type` for the network of `irc_servers`: EFnet, IRCnet, Undernet, DALnet, Libera, freenode, QuakeNet, Rizon or Other. Each bot's ident and realname follow its claimed nick from its next connect. |
 | `channels` | Channels to join, each with `ops` and `voices`: the handles in `users` the bot ops or voices there (a handle is in one list, not both). Optional `bitch` and `revenge` (both `false`) turn on [channel protection](#channel-protection). |
 | `users` | Handle to hostmask patterns of the people the bot recognises. |
@@ -171,7 +172,7 @@ With `topology` and `seeds`, `irc_servers` names where to start, such as `irc.ef
 3. Gives slot 0 the fastest server that welcomed and each further slot the server farthest from the slots before it. The previous choice stands while it is as wide as a fresh one. While a chosen server is missing from the tree, as during a split, the choice is left alone for up to two days.
 4. Orders each slot's failover list nearest first, so a bot stays on its side, with the seeds last, and publishes the lists as `bots/servers.json`.
 
-Every bot fetches the list at boot and each minute, and rehashes, without leaving IRC, when its slot's list changes. Until one exists, or when it is over 7 days old, the bots use the seeds in listed order, starting at the entry of their slot. With `static` the daily probe connects only to the listed servers and publishes their order whether or not they welcome.
+Every bot fetches the list at boot and each minute, and rehashes, without leaving IRC, when its slot's list changes. Until one exists, or when it is over 7 days old, the bots use the seeds in listed order, starting at the entry of their slot. With `static` the bots always use `irc_servers` as listed; the daily probe connects only to those servers and publishes their order for the status page.
 
 The result of each probe (the seconds taken, or `no AAAA`, `tls`, `timeout`, the server's `ERROR` line, or a refusal numeric such as `465` with its text) rides in the bot's snapshot, and the Servers section shows the newest across bots as a caption ("probe ok 1.3 s 2026-01-01 03:10Z"). A probe that dies or cannot publish its list reports why in a `probe` row in Servers, and a failed start is logged as `probe_failed`.
 
