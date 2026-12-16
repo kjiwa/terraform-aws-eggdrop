@@ -21,7 +21,8 @@ readonly REMOTE="$WORK/remote.tcl"
 readonly LIVE="$WORK/scripts/eggdrop.tcl"
 readonly REMOTE_SERVERS="$WORK/remote-servers.json"
 readonly LIVE_SERVERS="$WORK/servers.json"
-export SYSTEMCTL_LOG REMOTE REMOTE_SERVERS
+readonly RUNUSER_LOG="$WORK/runuser.log"
+export SYSTEMCTL_LOG REMOTE REMOTE_SERVERS RUNUSER_LOG
 export EGGDROP_SCRIPTS_DIR="$WORK/scripts"
 
 # The stub aws copies REMOTE to the destination, or fails when AWS_FAIL is set.
@@ -38,9 +39,16 @@ cat >"$WORK/bin/systemctl" <<'STUB'
 echo "$*" >>"$SYSTEMCTL_LOG"
 [ "$1" != is-active ] || [ -z "${INACTIVE:-}" ]
 STUB
+cat >"$WORK/bin/runuser" <<'STUB'
+#!/bin/sh
+echo "$2" >>"$RUNUSER_LOG"
+shift 3
+exec "$@"
+STUB
 cat >"$WORK/bin/chown" <<'STUB'
 #!/bin/sh
-exit 0
+echo "chown must not run: the target directory belongs to the bot" >&2
+exit 1
 STUB
 chmod +x "$WORK/bin/"*
 PATH="$WORK/bin:$PATH"
@@ -50,6 +58,7 @@ reset() {
   printf 'old' >"$LIVE"
   printf 'new' >"$REMOTE"
   : >"$SYSTEMCTL_LOG"
+  : >"$RUNUSER_LOG"
   rm -f "$REMOTE_SERVERS" "$LIVE_SERVERS"
   unset AWS_FAIL INACTIVE
 }
@@ -64,6 +73,7 @@ assert_eq "unchanged keeps the file" "old" "$(cat "$LIVE")"
 reset
 assert_status "changed exits 0" 0 sh "$SYNC" b
 assert_eq "changed replaces the file" "new" "$(cat "$LIVE")"
+assert_eq "changed is written as the bot user" "eggdrop" "$(cat "$RUNUSER_LOG")"
 assert_eq "changed reloads" "yes" "$(grep -q '^reload eggdrop.service' "$SYSTEMCTL_LOG" && echo yes || echo no)"
 assert_eq "changed leaves no temp file" "1" "$(find "$WORK/scripts" -type f | wc -l | tr -d ' ')"
 
@@ -87,6 +97,7 @@ printf 'old' >"$REMOTE"
 printf 'list' >"$REMOTE_SERVERS"
 assert_status "new server list exits 0" 0 sh "$SYNC" b
 assert_eq "new server list is installed" "list" "$(cat "$LIVE_SERVERS")"
+assert_eq "new server list is written as the bot user" "eggdrop" "$(cat "$RUNUSER_LOG")"
 assert_eq "new server list does not reload" "no" "$(grep -q '^reload' "$SYSTEMCTL_LOG" && echo yes || echo no)"
 
 reset

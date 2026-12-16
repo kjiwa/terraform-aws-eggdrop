@@ -85,8 +85,8 @@ def test_failover_stays_on_the_slots_side():
         "choopa.example:+6697",
         "mzima.example:+6697",
         "swepipe.example:+6697",
-        "underworld.example:+6697",
         "tngnet.example:+6697",
+        "underworld.example:+6697",
         *SEEDS,
     ]
     assert body["slots"][1][0] == "swepipe.example:+6697"
@@ -127,7 +127,7 @@ def test_a_narrower_previous_choice_is_replaced():
     assert chosen == ["choopa.example", "swepipe.example"]
 
 
-def test_a_previous_choice_with_a_dead_server_is_replaced():
+def test_only_the_slot_whose_server_died_is_replaced():
     seconds = {k: v for k, v in SECONDS.items() if k != "underworld.example"}
     chosen = eggdrop_probe.choose_slots(
         previous(["mzima.example", "underworld.example"]),
@@ -136,7 +136,24 @@ def test_a_previous_choice_with_a_dead_server_is_replaced():
         2,
         NOW,
     )
-    assert chosen == ["choopa.example", "swepipe.example"]
+    assert chosen == ["mzima.example", "swepipe.example"]
+
+
+def test_a_split_defers_the_choice_when_the_far_server_is_also_down():
+    seconds = {k: v for k, v in SECONDS.items() if k != "choopa.example"}
+    previous_list = previous(["choopa.example", "swepipe.example"])
+    assert (
+        eggdrop_probe.choose_slots(previous_list, found(seconds), split_tree(), 2, NOW)
+        is None
+    )
+
+
+def test_failover_order_does_not_depend_on_latency():
+    jittered = {name: 20 - took for name, took in SECONDS.items()}
+    picks = ["choopa.example", "swepipe.example"]
+    before = eggdrop_probe.server_list(picks, found(), tree(), SEEDS, NOW)
+    after = eggdrop_probe.server_list(picks, found(jittered), tree(), SEEDS, NOW)
+    assert before["slots"] == after["slots"]
 
 
 def test_a_changed_slot_count_is_chosen_afresh():

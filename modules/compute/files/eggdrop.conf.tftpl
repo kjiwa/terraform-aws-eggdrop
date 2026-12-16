@@ -93,20 +93,22 @@ proc eggdrop_parse_servers {words} {
   return $servers
 }
 
-# Read once per slot and version of the file: the minute binds ask often.
+# The minute binds ask often, so an answer is kept per slot until the file
+# changes, or for an hour: the probe script stops answering for a stale file.
 proc eggdrop_discovered_servers {slot} {
   global eggdrop_servers_file eggdrop_discovered
   if {[catch {file mtime $eggdrop_servers_file} mtime]} {
     return {}
   }
-  if {[dict exists $eggdrop_discovered $slot $mtime]} {
-    return [dict get $eggdrop_discovered $slot $mtime]
+  set version "$mtime/[expr {[unixtime] / 3600}]"
+  if {[dict exists $eggdrop_discovered $slot $version]} {
+    return [dict get $eggdrop_discovered $slot $version]
   }
-  set servers {}
-  if {![catch {exec python3 /opt/eggdrop/eggdrop-probe servers $eggdrop_servers_file $slot} words]} {
-    set servers [eggdrop_parse_servers $words]
+  if {[catch {exec python3 /opt/eggdrop/eggdrop-probe servers $eggdrop_servers_file $slot} words]} {
+    return {}
   }
-  dict set eggdrop_discovered $slot [dict create $mtime $servers]
+  set servers [eggdrop_parse_servers $words]
+  dict set eggdrop_discovered $slot [dict create $version $servers]
   return $servers
 }
 
@@ -122,7 +124,13 @@ proc eggdrop_server_list {slot} {
   return [concat [lrange $eggdrop_seed_servers $first end] [lrange $eggdrop_seed_servers 0 [expr {$first - 1}]]]
 }
 
-foreach eggdrop_server [eggdrop_server_list [expr {max($eggdrop_boot_slot, $eggdrop_boot_server)}]] {
+# On a rehash the bot may wear another slot's nick than the one it booted with.
+set eggdrop_loaded_slot [expr {max($eggdrop_boot_slot, $eggdrop_boot_server)}]
+if {[info exists botnick] && [lsearch -exact -nocase $eggdrop_nicks $botnick] >= 0} {
+  set eggdrop_loaded_slot [lsearch -exact -nocase $eggdrop_nicks $botnick]
+}
+set eggdrop_loaded_servers [eggdrop_server_list $eggdrop_loaded_slot]
+foreach eggdrop_server $eggdrop_loaded_servers {
   server add [lindex $eggdrop_server 0] [lindex $eggdrop_server 1]
 }
 unset -nocomplain eggdrop_server
@@ -537,6 +545,21 @@ proc eggdrop_take_server {minute hour day month year} {
   }
 }
 bind time - "* * * * *" eggdrop_take_server
+
+# Eggdrop fails over through the list it read from this file, and `server
+# remove` is unsafe in 1.10, so a changed list is loaded with a rehash, which
+# keeps the connection.
+proc eggdrop_follow_server_list {minute hour day month year} {
+  global eggdrop_loaded_servers
+  set slot [eggdrop_slot]
+  if {$slot < 0 || ![eggdrop_up]} {
+    return
+  }
+  if {[eggdrop_server_list $slot] ne $eggdrop_loaded_servers} {
+    rehash
+  }
+}
+bind time - "* * * * *" eggdrop_follow_server_list
 
 # Once a day the probe finds the network's servers from the seeds, publishes
 # each slot's, and keeps its results in eggdrop_probe_file for the snapshot. A probe never joins a channel. It runs

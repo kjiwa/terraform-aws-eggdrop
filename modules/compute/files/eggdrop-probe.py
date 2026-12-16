@@ -323,26 +323,26 @@ def discover(seeds):
     return results, servers, Tree(uplinks, origins)
 
 
-def pick_slots(servers, tree, count):
-    """One server per slot: the fastest, then each the farthest from those before."""
+def pick_slots(servers, tree, count, keep=()):
+    """One server per slot: the kept ones where they still qualify, and for the
+    rest the fastest, then each the farthest from those already picked."""
     eligible = [name for name in servers if tree.knows(name)] or list(servers)
-    picks = []
-    while eligible and len(picks) < count:
-        unused = [name for name in eligible if name not in picks]
-        if not unused:
-            picks.append(picks[len(picks) % len(eligible)])
+    picks = [name if name in eligible else None for name in keep]
+    picks += [None] * (count - len(picks))
+    for slot in range(count):
+        if picks[slot] or not eligible:
             continue
-        picks.append(
-            min(
-                unused,
-                key=lambda name: (
-                    -min((tree.distance(name, p) for p in picks), default=0),
-                    servers[name]["seconds"],
-                    name,
-                ),
-            )
+        taken = [name for name in picks if name]
+        unused = [name for name in eligible if name not in taken]
+        picks[slot] = min(
+            unused or eligible,
+            key=lambda name: (
+                -min((tree.distance(name, p) for p in taken), default=0),
+                servers[name]["seconds"],
+                name,
+            ),
         )
-    return picks
+    return [name for name in picks if name]
 
 
 def spread(picks, tree):
@@ -360,16 +360,17 @@ def slot_names(previous, count):
 
 def choose_slots(previous, servers, tree, count, now):
     """The servers for each slot, or None to leave the previous list in place.
-    The previous choice stands while it is as wide as a fresh one, so latency
-    jitter does not move the bots."""
+    A slot keeps its server while that welcomes and the choice stays as wide as
+    a fresh one, so latency jitter and one dead server do not move the others."""
     fresh = pick_slots(servers, tree, count)
     kept = slot_names(previous, count)
-    if not kept or not all(name in servers for name in kept):
+    if not kept:
         return fresh
-    if not all(tree.knows(name) for name in kept):
-        recent = now - previous.get("at", 0) < SPLIT_GRACE_SECONDS
-        return None if recent else fresh
-    return kept if spread(kept, tree) >= spread(fresh, tree) else fresh
+    missing = not all(tree.knows(name) for name in kept)
+    if missing and now - previous.get("at", 0) < SPLIT_GRACE_SECONDS:
+        return None
+    repaired = pick_slots(servers, tree, count, kept)
+    return repaired if spread(repaired, tree) >= spread(fresh, tree) else fresh
 
 
 def server_list(picks, servers, tree, seeds, now):
@@ -384,7 +385,6 @@ def server_list(picks, servers, tree, seeds, now):
                 name != pick,
                 not tree.knows(name),
                 tree.distance(pick, name),
-                servers[name]["seconds"],
                 name,
             ),
         )

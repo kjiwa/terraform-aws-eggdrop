@@ -16,33 +16,33 @@ log() {
   echo "[config-sync] $*"
 }
 
+# The destinations are in directories the bot owns, so they are written as the
+# bot: root following a path the bot can replace with a symlink would hand it
+# any file on the system.
+install_as_bot() {
+  # shellcheck disable=SC2016 # expanded by the inner sh
+  runuser -u eggdrop -- sh -c 'cat >"$1.new" && mv "$1.new" "$1"' sh "$2" <"$1"
+}
+
 # No list exists until a probe has published one, so a failed read is silent.
 sync_servers() {
-  _servers_tmp="$(mktemp "$SERVERS.XXXXXX")"
-  if ! aws s3 cp "s3://$1/bots/servers.json" "$_servers_tmp" --only-show-errors 2>/dev/null ||
-    cmp -s "$_servers_tmp" "$SERVERS"; then
-    rm -f "$_servers_tmp"
+  if ! aws s3 cp "s3://$1/bots/servers.json" "$2" --only-show-errors 2>/dev/null ||
+    cmp -s "$2" "$SERVERS"; then
     return 0
   fi
-  chown eggdrop "$_servers_tmp"
-  mv "$_servers_tmp" "$SERVERS"
+  install_as_bot "$2" "$SERVERS"
   log "server list changed"
 }
 
 sync_roster() {
-  _main_bucket="$1"
-  _main_tmp="$(mktemp "$SCRIPT_DIR/eggdrop.tcl.XXXXXX")"
-  if ! aws s3 cp "s3://$_main_bucket/$KEY" "$_main_tmp" --only-show-errors; then
-    rm -f "$_main_tmp"
+  if ! aws s3 cp "s3://$1/$KEY" "$2" --only-show-errors; then
     log "fetch failed; keeping the current roster"
     return 1
   fi
-  if cmp -s "$_main_tmp" "$SCRIPT"; then
-    rm -f "$_main_tmp"
+  if cmp -s "$2" "$SCRIPT"; then
     return 0
   fi
-  chown eggdrop "$_main_tmp"
-  mv "$_main_tmp" "$SCRIPT"
+  install_as_bot "$2" "$SCRIPT"
   log "roster changed"
   if systemctl is-active --quiet eggdrop.service; then
     systemctl reload eggdrop.service
@@ -51,8 +51,10 @@ sync_roster() {
 }
 
 main() {
-  sync_servers "$1"
-  sync_roster "$1"
+  _main_staging="$(mktemp -d "${TMPDIR:-/tmp}/config-sync.XXXXXX")"
+  trap 'rm -rf "$_main_staging"' EXIT
+  sync_servers "$1" "$_main_staging/servers.json"
+  sync_roster "$1" "$_main_staging/eggdrop.tcl"
 }
 
 main "$@"

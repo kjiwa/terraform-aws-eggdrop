@@ -50,9 +50,12 @@ proc boot {conf slot {state {}}} {
     proc console {args} {lappend ::calls [list console {*}$args]}
     proc isbotnick {nick} {string equal -nocase $nick $::botnick}
     proc jump {args} {lappend ::calls [list jump {*}$args]}
+    proc rehash {} {lappend ::calls rehash}
+    set exec_fails 0
     set discovered {}
     proc exec {args} {
       if {[lindex $args 2] eq "servers"} {
+        if {$::exec_fails} {error "out of memory"}
         set slot [lindex $args 4]
         return [expr {[dict exists $::discovered $slot] ? [dict get $::discovered $slot] : ""}]
       }
@@ -320,6 +323,38 @@ check "discovered: stays when already on it" {} [take $i 1]
 $i eval {set ::discovered {1 {new.example.net +6697 eu.example.net +6697}}}
 file mtime servers.json [expr {[file mtime servers.json] + 5}]
 check "discovered: a rewritten list moves the slot server" {{jump new.example.net +6697}} [take $i 1]
+# Eggdrop's failover list is built when the config is read, so a changed list
+# for the bot's slot takes a rehash.
+proc follow {i} {
+  $i eval {eggdrop_follow_server_list 0 0 0 0 0}
+  calls $i
+}
+set i [boot one_server "set eggdrop_boot_slot 1" [list botnick zera online 99000 discovered $lists]]
+check "follow: nothing to do for the list it booted with" {} [follow $i]
+$i eval {set ::discovered {1 {new.example.net +6697 eu.example.net +6697}}}
+file mtime servers.json [expr {[file mtime servers.json] + 5}]
+check "follow: a changed list rehashes" rehash [follow $i]
+set i [boot one_server "set eggdrop_boot_slot 1" [list botnick naju online 99000 discovered $lists]]
+check "follow: a rehash loads the list of the nick the bot wears" \
+  {{us.example.net +6697} {us2.example.net +9999}} [servers $i]
+set i [boot one_server "" [list botnick najudef0 online 99000 discovered $lists]]
+$i eval {set ::discovered {-1 {new.example.net +6697}}}
+file mtime servers.json [expr {[file mtime servers.json] + 5}]
+check "follow: a spare does not rehash" {} [follow $i]
+
+# The 7-day limit is applied by the probe script, so an unchanged file is read again.
+set i [boot one_server "" [list botnick naju online 99000 discovered $lists]]
+$i eval {set ::discovered {}}
+$i eval {incr ::now 3600}
+check "an unchanged list that went stale gives way to the seeds" \
+  {a.example.net +6697} [$i eval {join [lindex [eggdrop_server_list 0] 0] " "}]
+set i [boot one_server "" [list botnick naju online 99000 discovered $lists]]
+$i eval {set ::eggdrop_discovered {}; set ::exec_fails 1}
+$i eval {eggdrop_server_list 0}
+$i eval {set ::exec_fails 0}
+check "a failed read is not remembered" \
+  {us.example.net +6697} [$i eval {join [lindex [eggdrop_server_list 0] 0] " "}]
+
 set i [boot one_server "" {botnick naju serveraddress x.example.net:+6697 online 99000 peers {zera}}]
 check "one seed, no list: nowhere to jump" {} [take $i 0]
 
