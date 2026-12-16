@@ -42,6 +42,16 @@ def snapshot(**fields):
     } | fields
 
 
+def stub_server_list(s3_stub, published=None):
+    params = {"Bucket": BUCKET, "Key": "bots/servers.json"}
+    if published is None:
+        s3_stub.add_client_error(
+            "get_object", service_error_code="NoSuchKey", expected_params=params
+        )
+    else:
+        s3_stub.add_response("get_object", object_response(published), params)
+
+
 def stubbed(service):
     client = boto3.client(service)
     return client, Stubber(client)
@@ -272,7 +282,7 @@ def log_params(window, token=None):
     return params
 
 
-def run_windows(windows, snapshots=None):
+def run_windows(windows, snapshots=None, published=None):
     """windows: the pages of each window in the order it must be read."""
     logs, logs_stub = stubbed("logs")
     for number, pages in enumerate(windows):
@@ -283,6 +293,7 @@ def run_windows(windows, snapshots=None):
     autoscaling, autoscaling_stub = stubbed("autoscaling")
     s3, s3_stub = stubbed("s3")
     snapshots = snapshots or {}
+    stub_server_list(s3_stub, published)
     stub_group(autoscaling_stub, list(snapshots))
     for instance_id, body in snapshots.items():
         s3_stub.add_response(
@@ -493,6 +504,7 @@ def test_both_sections_share_one_roster_read():
             object_response(snapshot()),
             {"Bucket": BUCKET, "Key": f"bots/{instance_id}.json"},
         )
+    stub_server_list(s3_stub)
     with (
         logs_stub,
         autoscaling_stub,
@@ -569,3 +581,46 @@ def test_an_older_probe_error_yields_to_newer_results():
         {"i-1": snapshot(probes=old), "i-2": snapshot(probes=new)},
     )
     assert len(facts["rows"]) == 3
+
+
+EMPTY_WINDOWS = [[log_page([])], [log_page([])], [log_page([])]]
+
+
+def test_published_servers_come_first_in_slot_order_then_by_speed_then_seeds():
+    published = {
+        "slots": [["eu.example.net:+6697"], ["us.example.net:+9999"]],
+        "servers": {
+            "slow.example.net:+6697": {"seconds": 9.0},
+            "us.example.net:+9999": {"seconds": 0.5},
+            "quick.example.net:+6697": {"seconds": 0.7},
+            "eu.example.net:+6697": {"seconds": 1.2},
+        },
+    }
+    facts = run_windows(EMPTY_WINDOWS, published=published)
+    assert [(row["label"], row.get("caption")) for row in facts["rows"]] == [
+        ("eu.example.net:+6697", "slot 0"),
+        ("us.example.net:+9999", "slot 1"),
+        ("quick.example.net:+6697", None),
+        ("slow.example.net:+6697", None),
+        *((seed, None) for seed in SERVERS),
+    ]
+
+
+@pytest.mark.parametrize(
+    "published",
+    ["text", [], {}, {"slots": [[]], "servers": {}}, {"slots": [], "servers": [1]}],
+)
+def test_a_malformed_server_list_leaves_the_seeds(published):
+    facts = run_windows(EMPTY_WINDOWS, published=published)
+    assert [row["label"] for row in facts["rows"]] == SERVERS
+
+
+def test_a_probe_error_with_results_shows_both():
+    block = {
+        "at": NOW - 60,
+        "results": {SERVERS[0]: GOOD},
+        "error": "upload: AccessDenied",
+    }
+    facts = run_windows(EMPTY_WINDOWS, {"i-1": snapshot(probes=block)})
+    assert facts["rows"][0]["caption"].startswith("probe ok 1.0 s")
+    assert facts["rows"][-1]["caption"].startswith("upload: AccessDenied")

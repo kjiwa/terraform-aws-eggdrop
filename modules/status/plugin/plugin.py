@@ -228,9 +228,11 @@ def probe_failure_text(block):
 def newest_probes(snapshots):
     """Per server, the newest probe of any bot: (finished at, caption). Also
     the newest top-level probe failure as (at, caption), or None when a newer
-    result exists. A malformed block or result is skipped."""
+    probe finished without one. A failure may come with results. A malformed
+    block or result is skipped."""
     newest = {}
     failure = None
+    clean_at = None
     for snapshot in snapshots.values():
         try:
             block = snapshot["probes"]
@@ -238,7 +240,8 @@ def newest_probes(snapshots):
                 text = probe_failure_text(block)
                 if failure is None or block["at"] > failure[0]:
                     failure = (block["at"], text)
-                continue
+                if "results" not in block:
+                    continue
             at, results = probe_time(block["at"]), block["results"]
             if not isinstance(results, dict):
                 raise TypeError("probe results")
@@ -249,9 +252,11 @@ def newest_probes(snapshots):
                 text = probe_text(at, result)
             except (KeyError, TypeError, ValueError):
                 continue
+            if "error" not in block:
+                clean_at = at if clean_at is None else max(clean_at, at)
             if address not in newest or at > newest[address][0]:
                 newest[address] = (at, text)
-    if failure and any(at >= failure[0] for at, _ in newest.values()):
+    if failure and clean_at is not None and clean_at >= failure[0]:
         failure = None
     return newest, failure
 
@@ -317,7 +322,38 @@ def read_events(logs, now, addresses):
     return events, capped
 
 
-def server_row(address, events, capped, probe=None):
+def read_server_list():
+    """The servers the bots chose, as {address: caption or None}: each slot's
+    server in slot order, then the rest fastest first. Empty when no probe has
+    published a list, or it cannot be read."""
+    try:
+        body = boto3.client("s3").get_object(
+            Bucket=os.environ["BOT_BUCKET"], Key="bots/servers.json"
+        )["Body"]
+        published = json.loads(body.read())
+        listed = {}
+        for number, slot in enumerate(published["slots"]):
+            listed.setdefault(str(slot[0]), f"slot {number}")
+        found = published["servers"]
+        for address in sorted(found, key=lambda a: (number_of(found[a]), a)):
+            listed.setdefault(address, None)
+    except (
+        botocore.exceptions.ClientError,
+        AttributeError,
+        IndexError,
+        KeyError,
+        TypeError,
+        ValueError,
+    ):
+        return {}
+    return listed
+
+
+def number_of(server):
+    return number(server["seconds"])
+
+
+def server_row(address, events, capped, probe=None, role=None):
     accepted = failure = None
     for seconds, message in events:
         kind, target, text = parse_event(message)
@@ -327,7 +363,7 @@ def server_row(address, events, capped, probe=None):
             accepted = seconds
         elif kind in FAILURE_EVENTS:
             failure = (seconds, kind, text)
-    captions = []
+    captions = [role] if role else []
     if failure:
         seconds, kind, text = failure
         captions.append(f"last {kind} {clock(seconds)}: {text}")
@@ -346,11 +382,13 @@ def server_row(address, events, capped, probe=None):
 
 def servers(now=None, roster=None):
     now = time.time() if now is None else now
-    addresses = json.loads(os.environ["IRC_SERVERS"])
+    listed = read_server_list()
+    seeds = json.loads(os.environ["IRC_SERVERS"])
+    addresses = list(dict.fromkeys([*listed, *seeds]))
     events, capped = read_events(boto3.client("logs"), now, addresses)
     probes, failure = newest_probes((roster or Roster()).snapshots())
     rows = [
-        server_row(address, events, capped, probes.get(address))
+        server_row(address, events, capped, probes.get(address), listed.get(address))
         for address in addresses
     ]
     if failure:
