@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.21.0
+
+Upgrading: no input changes are required. The plan changes `config/`, the launch templates and the status plugin, and refreshes the instances one at a time.
+
+### Added
+
+- `server_spread` chooses how the bots spread over the network's servers: `topology`, `seeds` or `static`. Null keeps deriving `topology` or `seeds` from whether the network answers `LINKS`. See "Server discovery" in the README.
+- `bots/servers.json` records the strategy that chose it, and the status page's Servers section shows it.
+
+### Fixed
+
+- One probe whose `LINKS` failed re-chose the slot servers by seed host, which with a single seed is the fastest servers regardless of where they sit in the network. A list chosen over the tree now stands for up to two days.
+
 ## v0.20.0
 
 Upgrading: no input changes. `irc_servers` entries become the seeds the bots discover servers from, so a static list keeps working and can shrink to the network's round-robin name. With `ident`, the plan replaces the per-address tcp/113 rules with one rule open to any IPv6 address. The plan changes `config/`, the launch templates and the status plugin, and refreshes the instances one at a time.
