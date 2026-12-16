@@ -55,7 +55,7 @@ variable "irc_log_group" {
 }
 
 variable "irc_servers" {
-  description = "Servers the bots are configured with; the Servers section lists each."
+  description = "Seed servers the bots are configured with; the Servers section lists them after the discovered servers."
   type = list(object({
     host = string
     port = number
