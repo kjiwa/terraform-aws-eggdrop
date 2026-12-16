@@ -129,6 +129,19 @@ run "net_type_must_be_an_eggdrop_name" {
   expect_failures = [var.net_type]
 }
 
+run "server_spread_must_be_a_strategy" {
+  command = plan
+  providers = {
+    aws           = aws
+    aws.us_east_1 = aws.us_east_1
+  }
+  variables {
+    server_spread = "random"
+  }
+
+  expect_failures = [var.server_spread]
+}
+
 run "irc_servers_must_not_be_empty" {
   command = plan
   providers = {

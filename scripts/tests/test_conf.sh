@@ -20,6 +20,7 @@ output "conf" {
   value = templatefile("$TEMPLATE", {
     nicks               = $2
     irc_servers         = $3
+    server_spread       = "auto"
     ident               = ${4:-false}
     net_type            = "Other"
     asg_name            = "eggdrop"

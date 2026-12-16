@@ -361,8 +361,8 @@ check "one seed, no list: nowhere to jump" {} [take $i 0]
 set i [boot two_by_three "" {botnick zera online 99000}]
 $i eval {eggdrop_probe_servers 01 0 0 0 0}
 check "the probe gets the list file, the slot count and the seeds" \
-  {servers.json 2 a.example.net:+6697 b.example.net:+7000 c.example.net:+6697} \
-  [lrange [lindex [calls $i] 0] 4 8]
+  {servers.json 2 auto a.example.net:+6697 b.example.net:+7000 c.example.net:+6697} \
+  [lrange [lindex [calls $i] 0] 4 9]
 file delete servers.json
 
 # Eggdrop points a joining console at one channel, so the terminal's, which the

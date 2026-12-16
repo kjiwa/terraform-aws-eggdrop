@@ -61,6 +61,7 @@ locals {
       nicks               = var.nicks
       ident               = var.ident
       irc_servers         = var.irc_servers
+      server_spread       = coalesce(var.server_spread, "auto")
       net_type            = var.net_type
       asg_name            = local.name
       log_group           = local.log_group_name

@@ -73,6 +73,17 @@ variable "irc_servers" {
   }
 }
 
+variable "server_spread" {
+  description = "How the bots spread their slots over the network's servers: topology (hops in the LINKS tree), seeds (which irc_servers host a server was found through) or static (irc_servers in listed order, no discovery). Null uses topology where the network answers LINKS and seeds where it does not (README, Server discovery)."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.server_spread == null ? true : contains(["topology", "seeds", "static"], var.server_spread)
+    error_message = "server_spread must be topology, seeds or static, or null to derive it."
+  }
+}
+
 variable "net_type" {
   description = "Eggdrop's net-type for the network of irc_servers."
   type        = string
