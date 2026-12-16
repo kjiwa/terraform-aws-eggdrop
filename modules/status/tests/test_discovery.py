@@ -8,6 +8,7 @@ import ssl
 import subprocess
 import sys
 import threading
+import time
 
 import pytest
 
@@ -280,7 +281,10 @@ def test_a_network_that_hides_links_gives_no_tree(certificate, reply):
     assert visit.uplinks == {}
 
 
-def fake_network(monkeypatch, addresses, names):
+LINKED = {"se.hub": "a.example", "b.example": "se.hub"}
+
+
+def fake_network(monkeypatch, addresses, names, links=LINKED):
     """addresses: seed address -> name it welcomes as. names: name -> address."""
 
     def resolve(host, port):
@@ -297,7 +301,7 @@ def fake_network(monkeypatch, addresses, names):
         name = addresses.get(address)
         if name is None:
             return eggdrop_probe.Visit({"ok": False, "error": "timeout"}, "", {})
-        uplinks = {"se.hub": "a.example", "b.example": "se.hub"} if want_links else {}
+        uplinks = links if want_links else {}
         return eggdrop_probe.Visit({"ok": True, "seconds": 1.0}, name, uplinks)
 
     monkeypatch.setattr(eggdrop_probe, "resolve", resolve)
@@ -311,7 +315,7 @@ def test_discovery_adds_links_names_to_the_seed_names(monkeypatch):
         {"::a": "a.example", "::b": "b.example"},
         {"a.example": "::a", "b.example": "::b"},
     )
-    results, servers, discovered = eggdrop_probe.discover(SEEDS)
+    results, servers, uplinks, origins = eggdrop_probe.discover(SEEDS, want_links=True)
     assert servers == {
         "a.example": {"entry": "a.example:+6697", "seconds": 1.0},
         "b.example": {"entry": "b.example:+6697", "seconds": 1.0},
@@ -319,7 +323,8 @@ def test_discovery_adds_links_names_to_the_seed_names(monkeypatch):
     assert results["a.example:+6697"]["ok"] is True
     assert results["se.hub:+6697"] == {"ok": False, "error": "no AAAA"}
     assert results[SEEDS[0]]["ok"] is True
-    assert discovered.uplinks["b.example"] == "se.hub"
+    assert uplinks["b.example"] == "se.hub"
+    assert origins == {"a.example": "irc.example.net", "b.example": "irc.example.net"}
 
 
 def test_an_address_is_visited_once_per_port(monkeypatch):
@@ -328,7 +333,7 @@ def test_an_address_is_visited_once_per_port(monkeypatch):
         {"::a": "a.example", "::b": "b.example"},
         {"a.example": "::a", "b.example": "::b"},
     )
-    eggdrop_probe.discover(SEEDS)
+    eggdrop_probe.discover(SEEDS, want_links=True)
     assert len(visited) == len(set(visited))
 
 
@@ -363,9 +368,9 @@ def bucket(tmp_path, monkeypatch):
     return tmp_path
 
 
-def run_probe(directory, monkeypatch):
+def run_probe(directory, monkeypatch, spread="auto", slots=2, seeds=SEEDS):
     out, servers = directory / "probes.json", directory / "servers.json"
-    argv = ["probe", str(out), str(servers), "2", *SEEDS]
+    argv = ["probe", str(out), str(servers), str(slots), spread, *seeds]
     monkeypatch.setattr(sys, "argv", argv)
     eggdrop_probe.main()
     return json.loads(out.read_text()), servers
@@ -398,6 +403,120 @@ def test_no_welcoming_server_writes_no_list(bucket, monkeypatch):
     assert not (bucket / "stored.json").exists()
 
 
+def without_links(monkeypatch):
+    fake_network(
+        monkeypatch,
+        {"::a": "a.example", "::b": "b.example"},
+        {"a.example": "::a", "b.example": "::b"},
+        links={},
+    )
+
+
+def store(directory, age, **fields):
+    body = {**previous(["b.example", "a.example"], at=int(time.time()) - age), **fields}
+    (directory / "stored.json").write_text(json.dumps(body))
+    return body
+
+
+@pytest.mark.parametrize(
+    "spread, links, expected",
+    [("auto", LINKED, "topology"), ("auto", {}, "seeds"), ("seeds", LINKED, "seeds")],
+)
+def test_a_published_list_names_its_strategy(
+    bucket, monkeypatch, spread, links, expected
+):
+    fake_network(
+        monkeypatch,
+        {"::a": "a.example", "::b": "b.example"},
+        {"a.example": "::a", "b.example": "::b"},
+        links=links,
+    )
+    body, servers = run_probe(bucket, monkeypatch, spread)
+    assert "error" not in body
+    assert json.loads(servers.read_text())["spread"] == expected
+
+
+def test_a_failed_links_leaves_a_topology_list_in_place(bucket, monkeypatch):
+    stored = store(bucket, age=86400, spread="topology")
+    without_links(monkeypatch)
+    body, servers = run_probe(bucket, monkeypatch)
+    assert body["error"] == "LINKS gave no tree"
+    assert json.loads((bucket / "stored.json").read_text()) == stored
+    assert not servers.exists()
+
+
+def test_links_failing_past_the_grace_falls_back_to_seeds(bucket, monkeypatch):
+    store(bucket, age=3 * 86400, spread="topology")
+    without_links(monkeypatch)
+    body, servers = run_probe(bucket, monkeypatch)
+    assert "error" not in body
+    assert json.loads(servers.read_text())["spread"] == "seeds"
+
+
+def test_explicit_topology_never_falls_back(bucket, monkeypatch):
+    without_links(monkeypatch)
+    body, servers = run_probe(bucket, monkeypatch, "topology")
+    assert body["error"] == "LINKS gave no tree"
+    assert not servers.exists()
+    assert not (bucket / "stored.json").exists()
+
+
+def test_explicit_seeds_ignores_links(bucket, monkeypatch):
+    fake_network(
+        monkeypatch,
+        {"::a": "a.example"},
+        {"a.example": "::a", "b.example": "::b"},
+    )
+    _, servers = run_probe(bucket, monkeypatch, "seeds")
+    assert set(json.loads(servers.read_text())["servers"]) == {"a.example:+6697"}
+
+
+def test_explicit_seeds_spreads_over_the_seed_hosts():
+    origins = {"a.example": "us", "b.example": "us", "c.example": "eu"}
+    strategy = eggdrop_probe.spread_strategy("seeds", {}, origins, {}, NOW)
+    seconds = {"a.example": 0.1, "b.example": 0.2, "c.example": 2.0}
+    assert eggdrop_probe.pick_slots(found(seconds), strategy, 2) == [
+        "a.example",
+        "c.example",
+    ]
+
+
+def test_a_list_from_another_strategy_is_not_kept():
+    listed_before = {
+        **previous(["irc.one.example", "irc.two.example"]),
+        "spread": "static",
+    }
+    assert eggdrop_probe.choose_slots(listed_before, found(), tree(), 2, NOW) == [
+        "choopa.example",
+        "swepipe.example",
+    ]
+
+
+@pytest.mark.parametrize("welcomes", [True, False])
+def test_static_lists_the_seeds_in_order_for_each_slot(bucket, monkeypatch, welcomes):
+    visited = []
+
+    def probe(host, port):
+        visited.append(f"{host}:+{port}")
+        return {"ok": True, "seconds": 1.0} if welcomes else {"ok": False, "error": "x"}
+
+    def discover(*_):
+        raise AssertionError("static does not discover")
+
+    monkeypatch.setattr(eggdrop_probe, "probe", probe)
+    monkeypatch.setattr(eggdrop_probe, "discover", discover)
+    seeds = ["one.example:+6697", "two.example:+7000"]
+    body, servers = run_probe(bucket, monkeypatch, "static", slots=3, seeds=seeds)
+    assert "error" not in body
+    assert visited == seeds
+    assert set(body["results"]) == set(seeds)
+    written = json.loads(servers.read_text())
+    assert written["spread"] == "static"
+    assert written["slots"] == [seeds, seeds[::-1], seeds]
+    assert written["spare"] == seeds
+    assert written == json.loads((bucket / "stored.json").read_text())
+
+
 def printed(tmp_path, content, slot, capsys, monkeypatch):
     path = tmp_path / "servers.json"
     if content is not None:
@@ -408,8 +527,6 @@ def printed(tmp_path, content, slot, capsys, monkeypatch):
 
 
 def listed(at=None):
-    import time
-
     return {
         "at": int(time.time()) if at is None else at,
         "slots": [["a.example:+6697", "b.example:+9999"], ["b.example:+9999"]],

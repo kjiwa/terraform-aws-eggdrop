@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Find the servers of one IRC network that welcome a client over IPv6 and TLS.
 
-Usage: eggdrop-probe OUT_FILE SERVERS_FILE SLOTS HOST:+PORT...
+Usage: eggdrop-probe OUT_FILE SERVERS_FILE SLOTS SPREAD HOST:+PORT...
        eggdrop-probe servers SERVERS_FILE SLOT
 
-The first form probes. The servers are the names the seed hosts' addresses
-welcome as, plus the names LINKS lists. Each gets a TLS connection and a random
-nick, and no channel is joined. OUT_FILE holds {"at": <epoch>, "results":
+The first form probes. SPREAD is auto, topology, seeds or static. With static
+the servers are the seeds, in the order given. Otherwise they are the names the
+seed hosts' addresses welcome as, plus, except with seeds, the names LINKS
+lists. Each gets a TLS connection and a random nick, and no channel is joined. OUT_FILE holds {"at": <epoch>, "results":
 {"HOST:+PORT": {"ok": true, "seconds": 1.3} | {"ok": false, "error": "no AAAA"}}},
 with "error" beside or in place of the results when the probe could not finish;
 the status page reads it through the bot's snapshot
@@ -234,15 +235,17 @@ def write_body(path, fields, now=None):
     os.replace(temporary, path)
 
 
-def survey_seed(entry, visits):
-    """Visits every address of a seed, asking each for LINKS."""
+def survey_seed(entry, visits, want_links):
+    """Visits every address of a seed."""
     host, port = parse_server(entry)
     try:
         addresses = resolve(host, port)
     except Failure as failure:
         return [failed(str(failure))]
     for address in addresses:
-        visits[address, port] = visit_address(host, address, port, want_links=True)
+        visits[address, port] = visit_address(
+            host, address, port, want_links=want_links
+        )
     return [visits[address, port] for address in addresses]
 
 
@@ -321,11 +324,24 @@ class Seeds:
         return int(self.origins.get(a) != self.origins.get(b))
 
 
-def discover(seeds):
-    """Returns (probe results by entry, welcoming servers by name, the tree)."""
+def spread_strategy(requested, uplinks, origins, previous, now):
+    if requested == "seeds":
+        return Seeds(origins)
+    if uplinks:
+        return Topology(uplinks)
+    # One failed LINKS must not re-spread a list that was chosen over the tree.
+    recent = now - previous.get("at", 0) < SPLIT_GRACE_SECONDS
+    if requested == "topology" or (previous.get("spread") == "topology" and recent):
+        raise Failure("LINKS gave no tree")
+    return Seeds(origins)
+
+
+def discover(seeds, want_links):
+    """Returns (probe results by entry, welcoming servers by name, the LINKS
+    uplinks, the seed host each welcoming name was found through)."""
     visits, results, origins, uplinks = {}, {}, {}, {}
     for entry in seeds:
-        found = survey_seed(entry, visits)
+        found = survey_seed(entry, visits, want_links)
         results[entry] = seed_result(found)
         for visit in found:
             if visit.name:
@@ -340,13 +356,13 @@ def discover(seeds):
         server = probe_name(name, ports, visits, results)
         if server:
             servers[name] = server
-    return results, servers, Topology(uplinks) if uplinks else Seeds(origins)
+    return results, servers, uplinks, origins
 
 
-def pick_slots(servers, tree, count, keep=()):
+def pick_slots(servers, strategy, count, keep=()):
     """One server per slot: the kept ones where they still qualify, and for the
     rest the fastest, then each the farthest from those already picked."""
-    eligible = [name for name in servers if tree.knows(name)] or list(servers)
+    eligible = [name for name in servers if strategy.knows(name)] or list(servers)
     picks = [name if name in eligible else None for name in keep]
     picks += [None] * (count - len(picks))
     for slot in range(count):
@@ -357,7 +373,7 @@ def pick_slots(servers, tree, count, keep=()):
         picks[slot] = min(
             unused or eligible,
             key=lambda name: (
-                -min((tree.distance(name, p) for p in taken), default=0),
+                -min((strategy.distance(name, p) for p in taken), default=0),
                 servers[name]["seconds"],
                 name,
             ),
@@ -365,9 +381,9 @@ def pick_slots(servers, tree, count, keep=()):
     return [name for name in picks if name]
 
 
-def spread(picks, tree):
+def width(picks, strategy):
     pairs = [(a, b) for i, a in enumerate(picks) for b in picks[i + 1 :]]
-    return min((tree.distance(a, b) for a, b in pairs), default=0)
+    return min((strategy.distance(a, b) for a, b in pairs), default=0)
 
 
 def slot_names(previous, count):
@@ -378,22 +394,23 @@ def slot_names(previous, count):
     return names if len(names) == count else []
 
 
-def choose_slots(previous, servers, tree, count, now):
+def choose_slots(previous, servers, strategy, count, now):
     """The servers for each slot, or None to leave the previous list in place.
     A slot keeps its server while that welcomes and the choice stays as wide as
     a fresh one, so latency jitter and one dead server do not move the others."""
-    fresh = pick_slots(servers, tree, count)
+    fresh = pick_slots(servers, strategy, count)
     kept = slot_names(previous, count)
-    if not kept:
+    # A list from v0.20.0 does not name its strategy.
+    if not kept or previous.get("spread", strategy.name) != strategy.name:
         return fresh
-    missing = not all(tree.knows(name) for name in kept)
+    missing = not all(strategy.knows(name) for name in kept)
     if missing and now - previous.get("at", 0) < SPLIT_GRACE_SECONDS:
         return None
-    repaired = pick_slots(servers, tree, count, kept)
-    return repaired if spread(repaired, tree) >= spread(fresh, tree) else fresh
+    repaired = pick_slots(servers, strategy, count, kept)
+    return repaired if width(repaired, strategy) >= width(fresh, strategy) else fresh
 
 
-def server_list(picks, servers, tree, seeds, now):
+def server_list(picks, servers, strategy, seeds, now):
     def entries(names):
         listed = [servers[name]["entry"] for name in names]
         return list(dict.fromkeys([*listed, *seeds]))
@@ -403,8 +420,8 @@ def server_list(picks, servers, tree, seeds, now):
             servers,
             key=lambda name: (
                 name != pick,
-                not tree.knows(name),
-                tree.distance(pick, name),
+                not strategy.knows(name),
+                strategy.distance(pick, name),
                 name,
             ),
         )
@@ -412,15 +429,29 @@ def server_list(picks, servers, tree, seeds, now):
     fastest = sorted(servers, key=lambda name: (servers[name]["seconds"], name))
     return {
         "at": int(now),
+        "spread": strategy.name,
         "slots": [entries(nearest_to(pick)) for pick in picks],
         "spare": entries(fastest),
         "servers": {
             server["entry"]: {
                 "seconds": server["seconds"],
-                "uplink": tree.uplink(name),
+                "uplink": strategy.uplink(name),
             }
             for name, server in servers.items()
         },
+    }
+
+
+def static_list(slots, seeds, now):
+    def starting_at(index):
+        return [*seeds[index:], *seeds[:index]]
+
+    return {
+        "at": int(now),
+        "spread": "static",
+        "slots": [starting_at(slot % len(seeds)) for slot in range(slots)],
+        "spare": list(seeds),
+        "servers": {},
     }
 
 
@@ -469,20 +500,36 @@ def publish(path, body):
             os.remove(temporary)
 
 
-def update_server_list(path, slots, seeds, servers, tree):
+def update_server_list(path, slots, seeds, discovered, requested):
+    servers, uplinks, origins = discovered
     if not servers:
         raise Failure("no server welcomed")
     now = time.time()
-    picks = choose_slots(read_shared_list(), servers, tree, slots, now)
+    previous = read_shared_list()
+    strategy = spread_strategy(requested, uplinks, origins, previous, now)
+    picks = choose_slots(previous, servers, strategy, slots, now)
     if picks is not None:
-        publish(path, server_list(picks, servers, tree, seeds, now))
+        publish(path, server_list(picks, servers, strategy, seeds, now))
 
 
-def run_probe(servers_path, slots, seeds):
+def survey(servers_path, slots, requested, seeds):
+    """Returns (probe results by entry, the step that updates the server list)."""
+    if requested == "static":
+        results = {entry: probe(*parse_server(entry)) for entry in seeds}
+        return results, lambda: publish(
+            servers_path, static_list(slots, seeds, time.time())
+        )
+    results, *discovered = discover(seeds, want_links=requested != "seeds")
+    return results, lambda: update_server_list(
+        servers_path, slots, seeds, discovered, requested
+    )
+
+
+def run_probe(servers_path, slots, requested, seeds):
     """The fields of OUT_FILE: the results, and why the list was not updated."""
-    results, servers, tree = discover(seeds)
+    results, update = survey(servers_path, slots, requested, seeds)
     try:
-        update_server_list(servers_path, slots, seeds, servers, tree)
+        update()
     except (Failure, OSError, subprocess.SubprocessError) as error:
         return {"results": results, "error": str(error)[:ERROR_MAX_CHARS]}
     return {"results": results}
@@ -511,9 +558,9 @@ def main():
     if sys.argv[1] == "servers":
         print_servers(sys.argv[2], int(sys.argv[3]))
         return
-    path, servers_path, slots, seeds = *sys.argv[1:4], sys.argv[4:]
+    path, servers_path, slots, requested, seeds = *sys.argv[1:5], sys.argv[5:]
     try:
-        fields = run_probe(servers_path, int(slots), seeds)
+        fields = run_probe(servers_path, int(slots), requested, seeds)
     except Exception as error:  # noqa: BLE001 - any death must reach the status page
         fields = {"error": f"{type(error).__name__}: {error}"[:ERROR_MAX_CHARS]}
     write_body(path, fields)
