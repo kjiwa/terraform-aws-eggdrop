@@ -47,19 +47,14 @@ proc eggdrop_load_users {} {
   foreach handle [userlist] {
     deluser $handle
   }
-  foreach {handle masks} {
+  set roster {
 %{ for handle, masks in users ~}
     {${handle}} {${join(" ", masks)}}
 %{ endfor ~}
-  } {
-    adduser $handle [lindex $masks 0]
-    foreach mask [lrange $masks 1 end] {
-      setuser $handle HOSTS $mask
-    }
+    {peers} {${join(" ", peer_masks)}}
   }
-  adduser peers [lindex {${join(" ", peer_masks)}} 0]
-  foreach mask [lrange {${join(" ", peer_masks)}} 1 end] {
-    setuser peers HOSTS $mask
+  dict for {handle masks} $roster {
+    adduser $handle [lindex $masks 0]
   }
   foreach channel {${join(" ", keys(channels))}} {
     chattr peers |+fmao $channel
@@ -77,6 +72,13 @@ proc eggdrop_load_users {} {
 %{ endfor ~}
   } {
     chattr $handle |+gv $channel
+  }
+  # setuser HOSTS rechecks the handle's channel members at once, so a mask added
+  # before the grants above has +bitch deop the members it matches.
+  dict for {handle masks} $roster {
+    foreach mask [lrange $masks 1 end] {
+      setuser $handle HOSTS $mask
+    }
   }
 }
 
