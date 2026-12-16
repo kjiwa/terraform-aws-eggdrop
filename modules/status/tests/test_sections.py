@@ -607,6 +607,30 @@ def test_published_servers_come_first_in_slot_order_then_by_speed_then_seeds():
 
 
 @pytest.mark.parametrize(
+    "spread, caption",
+    [
+        ("topology", "hops in the LINKS tree"),
+        ("seeds", "the seed host each server came through"),
+        ("static", "irc_servers in listed order"),
+    ],
+)
+def test_the_spread_strategy_has_a_row_before_the_probe_row(spread, caption):
+    published = {"spread": spread, "slots": [], "servers": {}}
+    block = {"at": NOW - 60, "error": "LINKS gave no tree"}
+    facts = run_windows(
+        EMPTY_WINDOWS, {"i-1": snapshot(probes=block)}, published=published
+    )
+    assert facts["rows"][-2] == {"label": "spread", "value": spread, "caption": caption}
+    assert facts["rows"][-1]["label"] == "probe"
+
+
+@pytest.mark.parametrize("fields", [{}, {"spread": "sideways"}, {"spread": [1]}])
+def test_no_spread_row_without_a_known_strategy(fields):
+    facts = run_windows(EMPTY_WINDOWS, published={"slots": [], "servers": {}, **fields})
+    assert [row["label"] for row in facts["rows"]] == SERVERS
+
+
+@pytest.mark.parametrize(
     "published",
     ["text", [], {}, {"slots": [[]], "servers": {}}, {"slots": [], "servers": [1]}],
 )

@@ -73,6 +73,7 @@ set prefer-ipv6 1
 
 # Eggdrop's default is 60 s. A dead entry costs 20 s of failover time, not 60.
 set server-timeout 20
+set eggdrop_server_spread "${server_spread}"
 set eggdrop_seed_servers {%{ for server in irc_servers } {${server.host} +${server.port}}%{ endfor } }
 
 # The daily probe's list of servers per slot. The slot script fetches it at
@@ -113,12 +114,16 @@ proc eggdrop_discovered_servers {slot} {
 }
 
 # The servers of a slot, its own first and the rest as failover. -1 is a bot
-# with no slot. Until a probe has run, the seeds in listed order from the slot's.
+# with no slot. Until a probe has run, and always with a static spread, the
+# seeds in listed order from the slot's: a published static list could hold
+# entries that irc_servers no longer does.
 proc eggdrop_server_list {slot} {
-  global eggdrop_seed_servers
-  set servers [eggdrop_discovered_servers $slot]
-  if {[llength $servers] > 0} {
-    return $servers
+  global eggdrop_seed_servers eggdrop_server_spread
+  if {$eggdrop_server_spread ne "static"} {
+    set servers [eggdrop_discovered_servers $slot]
+    if {[llength $servers] > 0} {
+      return $servers
+    }
   }
   set first [expr {max($slot, 0) % [llength $eggdrop_seed_servers]}]
   return [concat [lrange $eggdrop_seed_servers $first end] [lrange $eggdrop_seed_servers 0 [expr {$first - 1}]]]
@@ -585,7 +590,7 @@ proc eggdrop_probes_json {} {
 }
 
 proc eggdrop_probe_servers {minute hour day month year} {
-  global eggdrop_nicks eggdrop_seed_servers eggdrop_servers_file eggdrop_probe_file eggdrop_probe_started
+  global eggdrop_nicks eggdrop_seed_servers eggdrop_server_spread eggdrop_servers_file eggdrop_probe_file eggdrop_probe_started
   set now [unixtime]
   if {![eggdrop_up] || [eggdrop_slot] < 0 || $now - [set ::server-online] < 600} {
     return
@@ -606,7 +611,7 @@ proc eggdrop_probe_servers {minute hour day month year} {
     lappend entries "$host:$port"
   }
   if {[catch {
-    exec python3 /opt/eggdrop/eggdrop-probe $eggdrop_probe_file $eggdrop_servers_file [llength $eggdrop_nicks] {*}$entries \
+    exec python3 /opt/eggdrop/eggdrop-probe $eggdrop_probe_file $eggdrop_servers_file [llength $eggdrop_nicks] $eggdrop_server_spread {*}$entries \
       > /dev/null 2> /dev/null &
   } reason]} {
     eggdrop_server_event probe_failed "" "exec: $reason"

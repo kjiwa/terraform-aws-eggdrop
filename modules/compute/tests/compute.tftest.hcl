@@ -768,8 +768,13 @@ run "server_probe_is_installed_and_bound" {
   }
 
   assert {
-    condition     = strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "bind time - \"* * * * *\" eggdrop_probe_servers") && strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "python3 /opt/eggdrop/eggdrop-probe $eggdrop_probe_file $eggdrop_servers_file [llength $eggdrop_nicks] {*}$entries")
+    condition     = strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "bind time - \"* * * * *\" eggdrop_probe_servers") && strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "python3 /opt/eggdrop/eggdrop-probe $eggdrop_probe_file $eggdrop_servers_file [llength $eggdrop_nicks] $eggdrop_server_spread {*}$entries")
     error_message = "A minute bind runs the probe."
+  }
+
+  assert {
+    condition     = strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set eggdrop_server_spread \"auto\"")
+    error_message = "Without server_spread the probe derives the strategy."
   }
 
   assert {
@@ -939,5 +944,18 @@ run "spare_may_name_the_server_of_the_bot_it_replaces" {
   assert {
     condition     = strcontains(aws_s3_object.config["config/eggdrop-slot"].content, "LaunchTemplate.Version") && strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "eggdrop_boot_server")
     error_message = "The slot script compares launch template versions and the config reads the server-only choice."
+  }
+}
+
+run "server_spread_is_passed_to_the_probe" {
+  command = plan
+
+  variables {
+    server_spread = "static"
+  }
+
+  assert {
+    condition     = strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set eggdrop_server_spread \"static\"")
+    error_message = "An explicit server_spread reaches the probe."
   }
 }

@@ -322,10 +322,18 @@ def read_events(logs, now, addresses):
     return events, capped
 
 
+SPREADS = {
+    "topology": "hops in the LINKS tree",
+    "seeds": "the seed host each server came through",
+    "static": "irc_servers in listed order",
+}
+
+
 def read_server_list():
     """The servers the bots chose, as {address: caption or None}: each slot's
-    server in slot order, then the rest fastest first. Empty when no probe has
-    published a list, or it cannot be read."""
+    server in slot order, then the rest fastest first. With them, the strategy
+    that chose them, or None. Nothing when no probe has published a list, or it
+    cannot be read."""
     try:
         body = boto3.client("s3").get_object(
             Bucket=os.environ["BOT_BUCKET"], Key="bots/servers.json"
@@ -337,6 +345,7 @@ def read_server_list():
         found = published["servers"]
         for address in sorted(found, key=lambda a: (number_of(found[a]), a)):
             listed.setdefault(address, None)
+        spread = published.get("spread")
     except (
         botocore.exceptions.ClientError,
         AttributeError,
@@ -345,8 +354,9 @@ def read_server_list():
         TypeError,
         ValueError,
     ):
-        return {}
-    return listed
+        return {}, None
+    known = isinstance(spread, str) and spread in SPREADS
+    return listed, spread if known else None
 
 
 def number_of(server):
@@ -382,7 +392,7 @@ def server_row(address, events, capped, probe=None, role=None):
 
 def servers(now=None, roster=None):
     now = time.time() if now is None else now
-    listed = read_server_list()
+    listed, spread = read_server_list()
     seeds = json.loads(os.environ["IRC_SERVERS"])
     addresses = list(dict.fromkeys([*listed, *seeds]))
     events, capped = read_events(boto3.client("logs"), now, addresses)
@@ -391,6 +401,8 @@ def servers(now=None, roster=None):
         server_row(address, events, capped, probes.get(address), listed.get(address))
         for address in addresses
     ]
+    if spread:
+        rows.append({"label": "spread", "value": spread, "caption": SPREADS[spread]})
     if failure:
         rows.append({"label": "probe", "value": "failed", "caption": failure[1]})
     return {"title": "Servers", "rows": rows}

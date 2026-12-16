@@ -188,9 +188,9 @@ def test_main_writes_the_results(certificate, tmp_path, monkeypatch):
     monkeypatch.setattr(
         eggdrop_probe,
         "discover",
-        lambda seeds: (result, {}, eggdrop_probe.Tree({}, {})),
+        lambda seeds, want_links: (result, {}, {}, {}),
     )
-    monkeypatch.setattr(sys, "argv", ["probe", str(out), "unused", "2", live])
+    monkeypatch.setattr(sys, "argv", ["probe", str(out), "unused", "2", "auto", live])
     eggdrop_probe.main()
     body = json.loads(out.read_text())
     assert body["results"][live]["ok"] is True
@@ -308,12 +308,12 @@ def test_a_second_nick_in_use_is_the_failure(certificate):
 
 
 def test_main_writes_a_top_level_error_when_the_probe_dies(tmp_path, monkeypatch):
-    def explode(*arguments):
+    def explode(*_args, **_kwargs):
         raise RuntimeError("disk full")
 
     out = tmp_path / "probes.json"
     monkeypatch.setattr(eggdrop_probe, "discover", explode)
-    argv = ["probe", str(out), "unused", "2", "a.example:+6697"]
+    argv = ["probe", str(out), "unused", "2", "auto", "a.example:+6697"]
     monkeypatch.setattr(sys, "argv", argv)
     eggdrop_probe.main()
     body = json.loads(out.read_text())

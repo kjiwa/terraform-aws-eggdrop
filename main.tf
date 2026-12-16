@@ -23,6 +23,7 @@ module "compute" {
   ident                   = var.ident
   bots                    = var.bots
   irc_servers             = var.irc_servers
+  server_spread           = var.server_spread
   net_type                = var.net_type
   channels                = var.channels
   users                   = var.users

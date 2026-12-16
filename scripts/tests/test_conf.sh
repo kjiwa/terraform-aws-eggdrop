@@ -11,7 +11,7 @@ TESTS_DIR="$(
 readonly TESTS_DIR
 readonly TEMPLATE="$TESTS_DIR/../../modules/compute/files/eggdrop.conf.tftpl"
 
-# render NAME NICKS_HCL SERVERS_HCL [IDENT]: writes $WORK/NAME.conf
+# render NAME NICKS_HCL SERVERS_HCL [IDENT] [SPREAD]: writes $WORK/NAME.conf
 render() {
   _render_dir="$WORK/render-$1"
   mkdir -p "$_render_dir"
@@ -20,6 +20,7 @@ output "conf" {
   value = templatefile("$TEMPLATE", {
     nicks               = $2
     irc_servers         = $3
+    server_spread       = "${5:-auto}"
     ident               = ${4:-false}
     net_type            = "Other"
     asg_name            = "eggdrop"
@@ -51,6 +52,7 @@ main() {
   render long_nick '["eggdrop", "zera"]' '[{ host = "a.example.net", port = 6697 }]'
   render ident_on '["naju", "zera"]' '[{ host = "a.example.net", port = 6697 }]' true
   render one_server '["naju", "zera"]' '[{ host = "a.example.net", port = 6697 }]'
+  render static '["naju", "zera"]' '[{ host = "a.example.net", port = 6697 }, { host = "b.example.net", port = 7000 }]' false static
   (cd "$WORK" && tclsh "$TESTS_DIR/test_conf.tcl" "$WORK")
 }
 
