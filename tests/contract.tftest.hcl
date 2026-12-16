@@ -28,12 +28,6 @@ mock_provider "aws" {
 
 mock_provider "archive" {}
 
-mock_provider "dns" {
-  mock_data "dns_aaaa_record_set" {
-    defaults = { addrs = ["2001:db8::1"] }
-  }
-}
-
 override_resource {
   target          = module.edge.aws_acm_certificate.this
   override_during = plan
@@ -451,6 +445,6 @@ run "ident_plans_end_to_end" {
 
   assert {
     condition     = var.ident
-    error_message = "The root plans with ident on, resolving every irc_servers host."
+    error_message = "The root plans with ident on."
   }
 }

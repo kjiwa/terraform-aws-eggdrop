@@ -59,7 +59,7 @@ variable "bots" {
 }
 
 variable "irc_servers" {
-  description = "Servers of one IRC network, tried over TLS, preferring IPv6. The bot wearing nicks[i] starts at irc_servers[i mod length] (README, Slot assignment)."
+  description = "Round-robin names or servers of one IRC network, reached over TLS. The bots discover the network's servers from these and probe them on these ports (README, Server discovery)."
   type = list(object({
     host = string
     port = number

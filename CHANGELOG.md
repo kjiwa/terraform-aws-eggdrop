@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.20.0
+
+Upgrading: no input changes. `irc_servers` entries become the seeds the bots discover servers from, so a static list keeps working and can shrink to the network's round-robin name. With `ident`, the plan replaces the per-address tcp/113 rules with one rule open to any IPv6 address. The plan changes `config/`, the launch templates and the status plugin, and refreshes the instances one at a time.
+
+### Added
+
+- Server discovery. The daily probe expands each seed, asks for `LINKS`, probes every server it finds and publishes each nick slot's servers as `bots/servers.json`, with the slots on different sides of the network's server tree. See "Server discovery" in the README.
+- The status page's Servers section lists the discovered servers, slot servers first.
+
+### Changed
+
+- `ident` no longer resolves the servers' addresses at plan time, and `irc_servers` hosts no longer need an AAAA record for it. The `hashicorp/dns` provider is no longer used.
+
 ## v0.19.5
 
 Upgrading: no input changes. The plan changes `config/eggdrop.tcl` and no instance; running bots reload the roster in place within a minute.

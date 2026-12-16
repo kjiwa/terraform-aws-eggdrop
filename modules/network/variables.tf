@@ -10,13 +10,7 @@ variable "ipv4_enabled" {
 }
 
 variable "ident" {
-  description = "If true each IRC server's IPv6 addresses may reach tcp/113 on the instance, by switching the IPv6 default route to an internet gateway; the security group still limits tcp/113 to those addresses."
+  description = "If true tcp/113 on the instance is reachable over IPv6, by switching the IPv6 default route to an internet gateway; the security group admits nothing else from the internet."
   type        = bool
   default     = false
-}
-
-variable "irc_hosts" {
-  description = "Hostnames of the IRC servers. With ident, each must have an AAAA record, resolved at plan time."
-  type        = set(string)
-  default     = []
 }

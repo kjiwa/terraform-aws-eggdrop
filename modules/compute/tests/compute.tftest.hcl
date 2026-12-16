@@ -303,7 +303,7 @@ run "rendered_config" {
   command = plan
 
   assert {
-    condition     = strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set eggdrop_servers { {irc.example.net +6697} }") && strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set prefer-ipv6 1")
+    condition     = strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set eggdrop_seed_servers { {irc.example.net +6697} }") && strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set prefer-ipv6 1")
     error_message = "The server must be reached over TLS, preferring IPv6."
   }
 
@@ -434,8 +434,8 @@ run "servers_are_listed_in_order" {
   }
 
   assert {
-    condition     = strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set eggdrop_servers { {a.example.net +6697} {b.example.net +7000} {c.example.net +6697} }") && strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "server add [lindex $eggdrop_server 0] [lindex $eggdrop_server 1]")
-    error_message = "Every server is added, starting at the slot server and keeping the listed order after it; scripts/tests/test_conf.tcl runs the rotation."
+    condition     = strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set eggdrop_seed_servers { {a.example.net +6697} {b.example.net +7000} {c.example.net +6697} }") && strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "server add [lindex $eggdrop_server 0] [lindex $eggdrop_server 1]")
+    error_message = "Every server of the slot is added; scripts/tests/test_conf.tcl runs the choice between the published list and the seeds."
   }
 }
 
@@ -446,8 +446,8 @@ run "servers_are_taken_by_nick_slot" {
   }
 
   assert {
-    condition     = strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set eggdrop_servers { {a.example.net +6697} {b.example.net +7000} }")
-    error_message = "eggdrop_servers lists the servers in the order given."
+    condition     = strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "set eggdrop_seed_servers { {a.example.net +6697} {b.example.net +7000} }")
+    error_message = "eggdrop_seed_servers lists the servers in the order given."
   }
 
   assert {
@@ -461,12 +461,12 @@ run "servers_are_taken_by_nick_slot" {
   }
 }
 
-run "one_server_has_no_slot_jump" {
+run "one_seed_still_renders_the_slot_jump" {
   command = plan
 
   assert {
-    condition     = !strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "eggdrop_take_server") && strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "proc eggdrop_on_slot_server")
-    error_message = "With one server there is nowhere to move, so the jump proc is not rendered; the heartbeat's slot check still resolves."
+    condition     = strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "proc eggdrop_take_server") && strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "proc eggdrop_on_slot_server")
+    error_message = "One seed can discover many servers, so the jump is rendered and decides at run time whether there is anywhere to move."
   }
 }
 
@@ -768,7 +768,7 @@ run "server_probe_is_installed_and_bound" {
   }
 
   assert {
-    condition     = strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "bind time - \"* * * * *\" eggdrop_probe_servers") && strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "python3 /opt/eggdrop/eggdrop-probe $eggdrop_probe_file {*}$entries")
+    condition     = strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "bind time - \"* * * * *\" eggdrop_probe_servers") && strcontains(aws_s3_object.config["config/eggdrop.conf"].content, "python3 /opt/eggdrop/eggdrop-probe $eggdrop_probe_file $eggdrop_servers_file [llength $eggdrop_nicks] {*}$entries")
     error_message = "A minute bind runs the probe."
   }
 

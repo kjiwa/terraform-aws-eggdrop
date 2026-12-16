@@ -96,28 +96,15 @@ resource "aws_vpc_security_group_egress_rule" "eice_ssh_to_app" {
   referenced_security_group_id = aws_security_group.app.id
 }
 
-data "dns_aaaa_record_set" "irc" {
-  for_each = var.ident ? var.irc_hosts : toset([])
-  host     = each.value
-
-  lifecycle {
-    postcondition {
-      condition     = length(self.addrs) > 0
-      error_message = "ident needs an AAAA record for every irc_servers host; ${each.value} has none."
-    }
-  }
-}
-
-locals {
-  ident_addresses = toset(flatten([for record in data.dns_aaaa_record_set.irc : record.addrs]))
-}
-
+# Open to any source: the bots discover their servers, so the addresses that
+# will ask are not known at plan time. Eggdrop listens only while it connects
+# and stops after one reply or the server's welcome.
 resource "aws_vpc_security_group_ingress_rule" "app_ident" {
-  for_each          = local.ident_addresses
+  count             = var.ident ? 1 : 0
   security_group_id = aws_security_group.app.id
-  description       = "Ident queries from an IRC server."
+  description       = "Ident queries from IRC servers."
   ip_protocol       = "tcp"
   from_port         = 113
   to_port           = 113
-  cidr_ipv6         = "${each.value}/128"
+  cidr_ipv6         = "::/0"
 }

@@ -46,7 +46,7 @@ variable "bots" {
 }
 
 variable "irc_servers" {
-  description = "Servers of one IRC network, tried over TLS. The bot wearing nicks[i] starts at irc_servers[i mod length] (README, Slot assignment). Every host needs an AAAA record unless ipv4_enabled is set."
+  description = "Round-robin names or servers of one IRC network, reached over TLS. The bots discover the network's servers from these and probe them on these ports (README, Server discovery)."
   type = list(object({
     host = string
     port = optional(number, 6697)
@@ -188,7 +188,7 @@ variable "ipv4_enabled" {
 }
 
 variable "ident" {
-  description = "If true the bots answer RFC 1413 ident queries (Eggdrop's built-in server on tcp/113), so IRC servers show the nick as the username, without the \"~\". Free: an internet gateway has no charge; switches the IPv6 default route from the egress-only gateway to the internet gateway, and opens inbound tcp/113 to the IRC servers' IPv6 addresses only, resolved at plan time (an address that changes shows as a diff on the next plan; a host that rotates among several AAAA records is not supported, because the bot may connect to an address the plan did not open). Every irc_servers host needs an AAAA record. Changing it replaces the instances."
+  description = "If true the bots answer RFC 1413 ident queries (Eggdrop's built-in server on tcp/113), so IRC servers show the nick as the username, without the \"~\". Free: an internet gateway has no charge; switches the IPv6 default route from the egress-only gateway to the internet gateway, and opens inbound tcp/113 to any IPv6 address. Changing it replaces the instances."
   type        = bool
   default     = false
 }

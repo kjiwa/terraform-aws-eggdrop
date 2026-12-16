@@ -57,7 +57,7 @@ EGGDROP_BUCKET="bucket"
 export SLOT_BOOT_ID_FILE EGGDROP_BUCKET
 
 reset() {
-  rm -f "$WORK/warn" "$SLOT_FILE" "$WORK/group" "$WORK/group_fails" "$WORK/denied" "$WORK/bucket/"*
+  rm -f "$WORK/warn" "$SLOT_FILE" "$WORK/servers.json" "$WORK/group" "$WORK/group_fails" "$WORK/denied" "$WORK/bucket/"*
   echo "boot-one" >"$WORK/boot_id"
   : >"$WORK/group"
 }
@@ -301,5 +301,24 @@ group i-bbb Pending
 snapshot i-aaa naju 900 60
 touch "$WORK/warn"
 assert_eq "aws warnings on stderr do not enter the snapshot" "set eggdrop_boot_slot 1" "$(boot i-bbb)"
+
+reset
+group i-aaa Pending
+printf '{"at":1}' >"$WORK/bucket/servers.json"
+boot i-aaa >/dev/null
+assert_eq "the published server list is fetched" '{"at":1}' "$(cat "$WORK/servers.json")"
+
+reset
+group i-aaa Pending
+printf 'old' >"$WORK/servers.json"
+boot i-aaa >/dev/null
+assert_eq "no published server list: the local copy is removed" "no" "$([ -e "$WORK/servers.json" ] && echo yes || echo no)"
+
+reset
+group i-aaa Pending
+printf 'old' >"$WORK/servers.json"
+touch "$WORK/denied"
+boot i-aaa >/dev/null
+assert_eq "server list read denied: the local copy is kept" "old" "$(cat "$WORK/servers.json")"
 
 finish
