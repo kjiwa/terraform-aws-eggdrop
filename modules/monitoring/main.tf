@@ -12,7 +12,7 @@ locals {
 # the alarm reads silence as down. planned_causes is empty: an outage is no
 # bot connected, and a replacement counts only if it leaves none.
 module "availability" {
-  source = "git::https://github.com/kjiwa/terraform-aws-status-page.git//modules/availability?ref=ed7d8cfb428b70b25d6a72e1049242415e07f2b9" # v0.13.0
+  source = "git::https://github.com/kjiwa/terraform-aws-status-page.git//modules/availability?ref=1d9739f8656e591ae8614cb696d63c678eea9601" # v0.17.1
 
   name_prefix      = "eggdrop"
   metric_namespace = var.metric_namespace
@@ -31,7 +31,7 @@ module "availability" {
 }
 
 module "host_alarms" {
-  source = "git::https://github.com/kjiwa/terraform-aws-status-page.git//modules/host-alarms?ref=ed7d8cfb428b70b25d6a72e1049242415e07f2b9" # v0.13.0
+  source = "git::https://github.com/kjiwa/terraform-aws-status-page.git//modules/host-alarms?ref=1d9739f8656e591ae8614cb696d63c678eea9601" # v0.17.1
 
   name_prefix                       = "eggdrop"
   metric_namespace                  = var.metric_namespace
@@ -42,36 +42,49 @@ module "host_alarms" {
   host_metrics_enabled              = false
 }
 
-# Minimum over a minute is the smallest group any bot sees. Missing data is
-# breaching: with no bot connected nobody publishes.
+# Minimum over a minute is the smallest group any bot reports. A bot with the
+# whole group sends nothing, and no bot connected is SiteUp's to catch, so FILL
+# reads a silent minute as the whole group. Without it the alarm judges its
+# last real datapoints: 20 bad minutes would not need to be consecutive, and
+# it would clear late.
 resource "aws_cloudwatch_metric_alarm" "group_size" {
   count = var.active ? 1 : 0
 
   alarm_name          = local.group_size_alarm_name
   alarm_description   = "Fewer than ${var.group_size} listed nicks share a channel for 20 minutes: a bot is down, split off or on another network."
-  namespace           = var.metric_namespace
-  metric_name         = "GroupSize"
-  statistic           = "Minimum"
-  period              = 60
   evaluation_periods  = 20
   datapoints_to_alarm = 20
   comparison_operator = "LessThanThreshold"
   threshold           = var.group_size
-  treat_missing_data  = "breaching"
+  treat_missing_data  = "notBreaching"
   alarm_actions       = [module.availability.sns_topic_arn]
   ok_actions          = [module.availability.sns_topic_arn]
+
+  metric_query {
+    id          = "filled"
+    expression  = "FILL(m1, ${var.group_size})"
+    label       = "GroupSize"
+    return_data = true
+  }
+
+  metric_query {
+    id = "m1"
+
+    metric {
+      namespace   = var.metric_namespace
+      metric_name = "GroupSize"
+      stat        = "Minimum"
+      period      = 60
+    }
+  }
 }
 
-# Silence is not a breach: SiteUp covers it.
+# A bot on its slot server sends nothing, so FILL reads a silent minute as 1.
 resource "aws_cloudwatch_metric_alarm" "on_slot_server" {
   count = var.active ? 1 : 0
 
   alarm_name          = local.on_slot_alarm_name
   alarm_description   = "A bot has been off its slot server for ${local.on_slot_alarm_minutes} minutes: its slot server refuses it, or it cannot return."
-  namespace           = var.metric_namespace
-  metric_name         = "OnSlotServer"
-  statistic           = "Minimum"
-  period              = 60
   evaluation_periods  = local.on_slot_alarm_minutes
   datapoints_to_alarm = local.on_slot_alarm_minutes
   comparison_operator = "LessThanThreshold"
@@ -79,4 +92,22 @@ resource "aws_cloudwatch_metric_alarm" "on_slot_server" {
   treat_missing_data  = "notBreaching"
   alarm_actions       = [module.availability.sns_topic_arn]
   ok_actions          = [module.availability.sns_topic_arn]
+
+  metric_query {
+    id          = "filled"
+    expression  = "FILL(m1, 1)"
+    label       = "OnSlotServer"
+    return_data = true
+  }
+
+  metric_query {
+    id = "m1"
+
+    metric {
+      namespace   = var.metric_namespace
+      metric_name = "OnSlotServer"
+      stat        = "Minimum"
+      period      = 60
+    }
+  }
 }

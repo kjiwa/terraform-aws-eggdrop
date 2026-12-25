@@ -21,6 +21,7 @@ output "roster" {
     metric_namespace = "Eggdrop"
     domain_name      = "status.example.net"
     owner            = "alice"
+    group_size       = 2
     users            = { alice = ["*!*alice@host.example"], bob = ["*!*bob@host.example", "*!*bob@other.example"], carol = ["*!*carol@host.example"] }
     peer_masks       = ["*!*@2001:db8:1:1:*", "*!*@2001:db8:1:2:*"]
     channels         = { "#guarded" = { ops = ["alice", "bob"], voices = [], bitch = true, revenge = true, private = false }, "#plain" = { ops = ["bob"], voices = ["carol"], bitch = false, revenge = false, private = false }, "#secret" = { ops = ["alice"], voices = ["carol"], bitch = true, revenge = true, private = true } }

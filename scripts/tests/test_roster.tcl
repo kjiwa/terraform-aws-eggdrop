@@ -1,7 +1,7 @@
 # Runs the rendered eggdrop.tcl in a child interpreter with Eggdrop's commands
 # stubbed, and checks the flag grants, the member sweep, channel settings, ban
 # lifting, private channels (modes, invites, expulsion), the load's single
-# handler and reset.
+# handler, reset and the heartbeat.
 # Usage: tclsh test_roster.tcl DIR   (DIR holds roster.tcl)
 
 set dir [lindex $argv 0]
@@ -335,6 +335,35 @@ check "a failing load step does not stop the later ones" 1 \
   [expr {[llength [$broken eval {set invited}]] > 0}]
 check "a failing load step is logged" {{eggdrop_prune_channels failed: boom}} \
   [$broken eval {set logged}]
+
+# The metrics each put-metric-data call of one heartbeat sends.
+proc heartbeat {online present on_slot} {
+  set i [boot]
+  $i eval [list set ::server-online $online]
+  $i eval [list set ::present $present]
+  $i eval [list set ::on_slot $on_slot]
+  $i eval {
+    set ::eggdrop_nicks {naju zera}
+    proc onchan {nick channel} {expr {$nick in $::present}}
+    proc eggdrop_on_slot_server {} {return $::on_slot}
+    set calls {}
+    proc exec {args} {lappend ::calls $args}
+    eggdrop_heartbeat 0 0 0 0 0
+  }
+  return [lmap call [$i eval {set calls}] {
+    lmap datum [lrange $call [lsearch -exact $call --metric-data]+1 [lsearch -exact $call >]-1] {
+      regexp {MetricName=(\w+)} $datum -> name
+      regexp {Value=(\d+)} $datum -> value
+      string cat $name = $value
+    }
+  }]
+}
+
+check "a healthy bot sends SiteUp alone" SiteUp=1 [heartbeat 100 {naju zera} 1]
+check "a short group is sent" {{SiteUp=1 GroupSize=1}} [heartbeat 100 {naju} 1]
+check "a bot off its slot server says so" {{SiteUp=1 OnSlotServer=0}} [heartbeat 100 {naju zera} 0]
+check "both abnormal values go in the one call" {{SiteUp=1 GroupSize=0 OnSlotServer=0}} [heartbeat 100 {} 0]
+check "a disconnected bot sends nothing" {} [heartbeat 0 {} 0]
 
 if {$failures > 0} {
   exit 1

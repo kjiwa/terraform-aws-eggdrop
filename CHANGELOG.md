@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.22.0
+
+Upgrading: no input changes are required. The plan destroys the `eggdrop-availability` CloudWatch dashboard, changes `config/` and the launch templates, and refreshes the instances one at a time.
+
+### Changed
+
+- A bot sends `GroupSize` only when it sees less than the whole group, and `OnSlotServer` only when it is off its slot server. Both alarms read a silent minute as healthy through `FILL`, so their timing is unchanged; the group-size alarm no longer treats silence as a breach.
+- status-page v0.17.1: no dashboard, and the heartbeat backfill reads with `GetMetricStatistics`.
+
+### Removed
+
+- `dnf-automatic`. Amazon Linux 2023 locks `dnf` to the image's repository version, so it applied nothing. The daily AMI updater is the patch path.
+- The CloudWatch dashboard.
+
 ## v0.21.0
 
 Upgrading: no input changes are required. The plan changes `config/`, the launch templates and the status plugin, and refreshes the instances one at a time.
