@@ -37,12 +37,12 @@ run "group_size_alarm_needs_every_bot_for_twenty_minutes" {
   command = plan
 
   assert {
-    condition     = aws_cloudwatch_metric_alarm.group_size[0].namespace == "Eggdrop" && aws_cloudwatch_metric_alarm.group_size[0].metric_name == "GroupSize" && aws_cloudwatch_metric_alarm.group_size[0].statistic == "Minimum" && aws_cloudwatch_metric_alarm.group_size[0].comparison_operator == "LessThanThreshold" && aws_cloudwatch_metric_alarm.group_size[0].threshold == 2
-    error_message = "The alarm must watch the minimum GroupSize and fire below group_size."
+    condition     = one([for q in aws_cloudwatch_metric_alarm.group_size[0].metric_query : one(q.metric) if q.id == "m1"]).namespace == "Eggdrop" && one([for q in aws_cloudwatch_metric_alarm.group_size[0].metric_query : one(q.metric) if q.id == "m1"]).metric_name == "GroupSize" && one([for q in aws_cloudwatch_metric_alarm.group_size[0].metric_query : one(q.metric) if q.id == "m1"]).stat == "Minimum" && one([for q in aws_cloudwatch_metric_alarm.group_size[0].metric_query : q.expression if q.id == "filled"]) == "FILL(m1, 2)" && aws_cloudwatch_metric_alarm.group_size[0].comparison_operator == "LessThanThreshold" && aws_cloudwatch_metric_alarm.group_size[0].threshold == 2
+    error_message = "The alarm must watch the minimum GroupSize, read silence as the whole group and fire below group_size."
   }
 
   assert {
-    condition     = aws_cloudwatch_metric_alarm.group_size[0].period == 60 && aws_cloudwatch_metric_alarm.group_size[0].evaluation_periods == 20 && aws_cloudwatch_metric_alarm.group_size[0].datapoints_to_alarm == 20 && aws_cloudwatch_metric_alarm.group_size[0].treat_missing_data == "notBreaching"
+    condition     = one([for q in aws_cloudwatch_metric_alarm.group_size[0].metric_query : one(q.metric) if q.id == "m1"]).period == 60 && aws_cloudwatch_metric_alarm.group_size[0].evaluation_periods == 20 && aws_cloudwatch_metric_alarm.group_size[0].datapoints_to_alarm == 20 && aws_cloudwatch_metric_alarm.group_size[0].treat_missing_data == "notBreaching"
     error_message = "The alarm needs 20 consecutive one-minute breaches, and silence does not breach."
   }
 }
@@ -54,8 +54,8 @@ run "group_size_threshold_follows_the_variable" {
   }
 
   assert {
-    condition     = aws_cloudwatch_metric_alarm.group_size[0].threshold == 3
-    error_message = "The threshold must equal group_size."
+    condition     = aws_cloudwatch_metric_alarm.group_size[0].threshold == 3 && one([for q in aws_cloudwatch_metric_alarm.group_size[0].metric_query : q.expression if q.id == "filled"]) == "FILL(m1, 3)"
+    error_message = "The threshold and the value silence stands for must equal group_size."
   }
 }
 
@@ -75,12 +75,12 @@ run "on_slot_alarm_waits_two_jump_gates_and_ignores_silence" {
   command = plan
 
   assert {
-    condition     = aws_cloudwatch_metric_alarm.on_slot_server[0].namespace == "Eggdrop" && aws_cloudwatch_metric_alarm.on_slot_server[0].metric_name == "OnSlotServer" && aws_cloudwatch_metric_alarm.on_slot_server[0].statistic == "Minimum" && aws_cloudwatch_metric_alarm.on_slot_server[0].comparison_operator == "LessThanThreshold" && aws_cloudwatch_metric_alarm.on_slot_server[0].threshold == 1
-    error_message = "The alarm must fire when the minimum OnSlotServer drops below 1."
+    condition     = one([for q in aws_cloudwatch_metric_alarm.on_slot_server[0].metric_query : one(q.metric) if q.id == "m1"]).namespace == "Eggdrop" && one([for q in aws_cloudwatch_metric_alarm.on_slot_server[0].metric_query : one(q.metric) if q.id == "m1"]).metric_name == "OnSlotServer" && one([for q in aws_cloudwatch_metric_alarm.on_slot_server[0].metric_query : one(q.metric) if q.id == "m1"]).stat == "Minimum" && one([for q in aws_cloudwatch_metric_alarm.on_slot_server[0].metric_query : q.expression if q.id == "filled"]) == "FILL(m1, 1)" && aws_cloudwatch_metric_alarm.on_slot_server[0].comparison_operator == "LessThanThreshold" && aws_cloudwatch_metric_alarm.on_slot_server[0].threshold == 1
+    error_message = "The alarm must read silence as on the slot server and fire when the minimum OnSlotServer drops below 1."
   }
 
   assert {
-    condition     = aws_cloudwatch_metric_alarm.on_slot_server[0].period == 60 && aws_cloudwatch_metric_alarm.on_slot_server[0].evaluation_periods == 60 && aws_cloudwatch_metric_alarm.on_slot_server[0].datapoints_to_alarm == 60 && aws_cloudwatch_metric_alarm.on_slot_server[0].treat_missing_data == "notBreaching"
+    condition     = one([for q in aws_cloudwatch_metric_alarm.on_slot_server[0].metric_query : one(q.metric) if q.id == "m1"]).period == 60 && aws_cloudwatch_metric_alarm.on_slot_server[0].evaluation_periods == 60 && aws_cloudwatch_metric_alarm.on_slot_server[0].datapoints_to_alarm == 60 && aws_cloudwatch_metric_alarm.on_slot_server[0].treat_missing_data == "notBreaching"
     error_message = "The alarm needs 60 consecutive one-minute breaches, and silence is not one."
   }
 }

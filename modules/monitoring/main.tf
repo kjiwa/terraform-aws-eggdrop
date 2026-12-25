@@ -42,18 +42,16 @@ module "host_alarms" {
   host_metrics_enabled              = false
 }
 
-# Minimum over a minute is the smallest group any bot reports. Silence is not a
-# breach: a bot with the whole group sends nothing, and no bot connected is
-# SiteUp's to catch.
+# Minimum over a minute is the smallest group any bot reports. A bot with the
+# whole group sends nothing, and no bot connected is SiteUp's to catch, so FILL
+# reads a silent minute as the whole group. Without it the alarm judges its
+# last real datapoints: 20 bad minutes would not need to be consecutive, and
+# it would clear late.
 resource "aws_cloudwatch_metric_alarm" "group_size" {
   count = var.active ? 1 : 0
 
   alarm_name          = local.group_size_alarm_name
   alarm_description   = "Fewer than ${var.group_size} listed nicks share a channel for 20 minutes: a bot is down, split off or on another network."
-  namespace           = var.metric_namespace
-  metric_name         = "GroupSize"
-  statistic           = "Minimum"
-  period              = 60
   evaluation_periods  = 20
   datapoints_to_alarm = 20
   comparison_operator = "LessThanThreshold"
@@ -61,18 +59,32 @@ resource "aws_cloudwatch_metric_alarm" "group_size" {
   treat_missing_data  = "notBreaching"
   alarm_actions       = [module.availability.sns_topic_arn]
   ok_actions          = [module.availability.sns_topic_arn]
+
+  metric_query {
+    id          = "filled"
+    expression  = "FILL(m1, ${var.group_size})"
+    label       = "GroupSize"
+    return_data = true
+  }
+
+  metric_query {
+    id = "m1"
+
+    metric {
+      namespace   = var.metric_namespace
+      metric_name = "GroupSize"
+      stat        = "Minimum"
+      period      = 60
+    }
+  }
 }
 
-# Silence is not a breach: SiteUp covers it.
+# A bot on its slot server sends nothing, so FILL reads a silent minute as 1.
 resource "aws_cloudwatch_metric_alarm" "on_slot_server" {
   count = var.active ? 1 : 0
 
   alarm_name          = local.on_slot_alarm_name
   alarm_description   = "A bot has been off its slot server for ${local.on_slot_alarm_minutes} minutes: its slot server refuses it, or it cannot return."
-  namespace           = var.metric_namespace
-  metric_name         = "OnSlotServer"
-  statistic           = "Minimum"
-  period              = 60
   evaluation_periods  = local.on_slot_alarm_minutes
   datapoints_to_alarm = local.on_slot_alarm_minutes
   comparison_operator = "LessThanThreshold"
@@ -80,4 +92,22 @@ resource "aws_cloudwatch_metric_alarm" "on_slot_server" {
   treat_missing_data  = "notBreaching"
   alarm_actions       = [module.availability.sns_topic_arn]
   ok_actions          = [module.availability.sns_topic_arn]
+
+  metric_query {
+    id          = "filled"
+    expression  = "FILL(m1, 1)"
+    label       = "OnSlotServer"
+    return_data = true
+  }
+
+  metric_query {
+    id = "m1"
+
+    metric {
+      namespace   = var.metric_namespace
+      metric_name = "OnSlotServer"
+      stat        = "Minimum"
+      period      = 60
+    }
+  }
 }

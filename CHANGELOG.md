@@ -6,7 +6,7 @@ Upgrading: no input changes are required. The plan destroys the `eggdrop-availab
 
 ### Changed
 
-- A bot sends `GroupSize` only when it sees less than the whole group, and `OnSlotServer` only when it is off its slot server. The group-size alarm no longer treats silence as a breach.
+- A bot sends `GroupSize` only when it sees less than the whole group, and `OnSlotServer` only when it is off its slot server. Both alarms read a silent minute as healthy through `FILL`, so their timing is unchanged; the group-size alarm no longer treats silence as a breach.
 - status-page v0.17.1: no dashboard, and the heartbeat backfill reads with `GetMetricStatistics`.
 
 ### Removed
