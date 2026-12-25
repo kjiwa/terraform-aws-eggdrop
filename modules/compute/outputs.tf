@@ -13,6 +13,11 @@ output "slot_gate_seconds" {
   value       = local.slot_gate_seconds
 }
 
+output "group_size" {
+  description = "Listed nicks expected to share a channel: one per bot, at most one per nick."
+  value       = local.group_size
+}
+
 output "asg_name" {
   description = "Auto Scaling group name."
   value       = aws_autoscaling_group.this.name

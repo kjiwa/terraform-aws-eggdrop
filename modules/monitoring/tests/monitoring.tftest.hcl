@@ -42,8 +42,8 @@ run "group_size_alarm_needs_every_bot_for_twenty_minutes" {
   }
 
   assert {
-    condition     = aws_cloudwatch_metric_alarm.group_size[0].period == 60 && aws_cloudwatch_metric_alarm.group_size[0].evaluation_periods == 20 && aws_cloudwatch_metric_alarm.group_size[0].datapoints_to_alarm == 20 && aws_cloudwatch_metric_alarm.group_size[0].treat_missing_data == "breaching"
-    error_message = "The alarm needs 20 consecutive one-minute breaches, and silence breaches."
+    condition     = aws_cloudwatch_metric_alarm.group_size[0].period == 60 && aws_cloudwatch_metric_alarm.group_size[0].evaluation_periods == 20 && aws_cloudwatch_metric_alarm.group_size[0].datapoints_to_alarm == 20 && aws_cloudwatch_metric_alarm.group_size[0].treat_missing_data == "notBreaching"
+    error_message = "The alarm needs 20 consecutive one-minute breaches, and silence does not breach."
   }
 }
 

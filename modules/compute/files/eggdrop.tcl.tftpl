@@ -5,6 +5,7 @@ set eggdrop_namespace "${metric_namespace}"
 set eggdrop_domain "${domain_name}"
 set eggdrop_owner "${owner}"
 set eggdrop_token_ttl 3600
+set eggdrop_group_size_expected ${group_size}
 
 # This script is applied to a running bot, whose conf is older. Each symbol the
 # conf defines and this script uses is stubbed when the conf lacks it, so the
@@ -277,20 +278,28 @@ proc eggdrop_group_size {} {
   return $size
 }
 
-# OnSlotServer is 0 while the bot sits off its slot server: GroupSize reads
-# the same with both bots on one server.
+# A custom metric bills by the hour it reports in, so GroupSize and OnSlotServer
+# are sent only when abnormal and their silence means healthy. OnSlotServer is 0
+# while the bot sits off its slot server: GroupSize reads the same with both
+# bots on one server.
 proc eggdrop_heartbeat {minute hour day month year} {
-  global eggdrop_region eggdrop_namespace
+  global eggdrop_region eggdrop_namespace eggdrop_group_size_expected
   if {![eggdrop_up]} {
     return
   }
-  set size [eggdrop_group_size]
-  set on_slot [eggdrop_on_slot_server]
   set ts [clock format [clock seconds] -format "%Y-%m-%dT%H:%M:00Z" -gmt 1]
+  set metrics [list Timestamp=$ts,MetricName=SiteUp,Value=1]
+  set size [eggdrop_group_size]
+  if {$size < $eggdrop_group_size_expected} {
+    lappend metrics MetricName=GroupSize,Value=$size,Timestamp=$ts
+  }
+  if {![eggdrop_on_slot_server]} {
+    lappend metrics MetricName=OnSlotServer,Value=0,Timestamp=$ts
+  }
   catch {
     exec aws cloudwatch put-metric-data --region $eggdrop_region \
       --namespace $eggdrop_namespace \
-      --metric-data Timestamp=$ts,MetricName=SiteUp,Value=1 MetricName=GroupSize,Value=$size,Timestamp=$ts MetricName=OnSlotServer,Value=$on_slot,Timestamp=$ts \
+      --metric-data {*}$metrics \
       > /dev/null 2> /dev/null &
   }
 }

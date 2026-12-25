@@ -42,7 +42,7 @@ module "monitoring" {
   asg_name          = module.compute.asg_name
   alert_email       = var.alert_email
   metric_namespace  = local.metric_namespace
-  group_size        = min(var.bots, length(var.nicks))
+  group_size        = module.compute.group_size
   slot_gate_seconds = module.compute.slot_gate_seconds
   active            = var.active
 }

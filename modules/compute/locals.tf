@@ -10,6 +10,9 @@ locals {
   # alarm window is derived from it.
   slot_gate_seconds = 1800
 
+  # Listed nicks expected together; the group-size alarm fires below it.
+  group_size = min(var.bots, length(var.nicks))
+
   # Terraform-triggered and updater-forced refreshes share these. Not shared:
   # skip_matching, which only the Terraform-triggered refresh sets (the updater
   # refreshes because instances must be replaced, so it skips nothing), and
@@ -88,6 +91,7 @@ locals {
       users            = var.users
       peer_masks       = local.peer_masks
       owner            = var.owner
+      group_size       = local.group_size
     })
   }
 

@@ -556,8 +556,21 @@ run "heartbeat_sends_group_size_with_site_up" {
   command = plan
 
   assert {
-    condition     = strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "MetricName=SiteUp,Value=1 MetricName=GroupSize,Value=$size") && strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "[onchan $nick $channel]") && strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "foreach nick $eggdrop_nicks")
+    condition     = strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "MetricName=SiteUp,Value=1") && strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "MetricName=GroupSize,Value=$size") && strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "[onchan $nick $channel]") && strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "foreach nick $eggdrop_nicks")
     error_message = "The heartbeat must send SiteUp and GroupSize in one call, counting the listed nicks on the bot's channels."
+  }
+}
+
+run "group_size_is_rendered_and_exported" {
+  command = plan
+  variables {
+    bots  = 3
+    nicks = ["naju", "zera"]
+  }
+
+  assert {
+    condition     = output.group_size == 2 && strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "set eggdrop_group_size_expected ${output.group_size}")
+    error_message = "The bot and the alarm expect the same group: at most one bot per listed nick."
   }
 }
 
@@ -565,7 +578,7 @@ run "heartbeat_reports_the_slot_server" {
   command = plan
 
   assert {
-    condition     = strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "MetricName=OnSlotServer,Value=$on_slot") && strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "set on_slot [eggdrop_on_slot_server]")
+    condition     = strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "MetricName=OnSlotServer,Value=0") && strcontains(aws_s3_object.config["config/eggdrop.tcl"].content, "![eggdrop_on_slot_server]")
     error_message = "The heartbeat must publish OnSlotServer from the same lookup the jump uses."
   }
 }
@@ -886,11 +899,6 @@ run "boot_is_short" {
   assert {
     condition     = strcontains(base64decode(aws_launch_template.this["x86_64"].user_data), "fallocate -l 1G /swapfile") && strcontains(base64decode(aws_launch_template.this["x86_64"].user_data), "make -j2")
     error_message = "Swap is preallocated and the compile uses both cores."
-  }
-
-  assert {
-    condition     = length(split("systemctl enable --now eggdrop.service", base64decode(aws_launch_template.this["x86_64"].user_data))[0]) < length(split("\n  enable_security_updates\n", base64decode(aws_launch_template.this["x86_64"].user_data))[0])
-    error_message = "Unattended updates are installed after the bot starts."
   }
 
   assert {

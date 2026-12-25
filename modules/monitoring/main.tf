@@ -12,7 +12,7 @@ locals {
 # the alarm reads silence as down. planned_causes is empty: an outage is no
 # bot connected, and a replacement counts only if it leaves none.
 module "availability" {
-  source = "git::https://github.com/kjiwa/terraform-aws-status-page.git//modules/availability?ref=ed7d8cfb428b70b25d6a72e1049242415e07f2b9" # v0.13.0
+  source = "git::https://github.com/kjiwa/terraform-aws-status-page.git//modules/availability?ref=1d9739f8656e591ae8614cb696d63c678eea9601" # v0.17.1
 
   name_prefix      = "eggdrop"
   metric_namespace = var.metric_namespace
@@ -31,7 +31,7 @@ module "availability" {
 }
 
 module "host_alarms" {
-  source = "git::https://github.com/kjiwa/terraform-aws-status-page.git//modules/host-alarms?ref=ed7d8cfb428b70b25d6a72e1049242415e07f2b9" # v0.13.0
+  source = "git::https://github.com/kjiwa/terraform-aws-status-page.git//modules/host-alarms?ref=1d9739f8656e591ae8614cb696d63c678eea9601" # v0.17.1
 
   name_prefix                       = "eggdrop"
   metric_namespace                  = var.metric_namespace
@@ -42,8 +42,9 @@ module "host_alarms" {
   host_metrics_enabled              = false
 }
 
-# Minimum over a minute is the smallest group any bot sees. Missing data is
-# breaching: with no bot connected nobody publishes.
+# Minimum over a minute is the smallest group any bot reports. Silence is not a
+# breach: a bot with the whole group sends nothing, and no bot connected is
+# SiteUp's to catch.
 resource "aws_cloudwatch_metric_alarm" "group_size" {
   count = var.active ? 1 : 0
 
@@ -57,7 +58,7 @@ resource "aws_cloudwatch_metric_alarm" "group_size" {
   datapoints_to_alarm = 20
   comparison_operator = "LessThanThreshold"
   threshold           = var.group_size
-  treat_missing_data  = "breaching"
+  treat_missing_data  = "notBreaching"
   alarm_actions       = [module.availability.sns_topic_arn]
   ok_actions          = [module.availability.sns_topic_arn]
 }

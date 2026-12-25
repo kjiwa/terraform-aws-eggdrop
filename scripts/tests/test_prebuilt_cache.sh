@@ -175,7 +175,6 @@ boot_steps() {
     fetch_config() { :; }
     create_log_stream() { :; }
     write_units() { :; }
-    enable_security_updates() { :; }
     fetch_imds() { echo stub; }
     try_prebuilt_cache() { return "$_boot_steps_hit"; }
     systemctl() { [ "$1" != "enable" ] || echo start >>"$BOOT_LOG"; }

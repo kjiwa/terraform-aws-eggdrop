@@ -61,7 +61,7 @@ locals {
 }
 
 module "core" {
-  source = "git::https://github.com/kjiwa/terraform-aws-status-page.git//modules/status?ref=ed7d8cfb428b70b25d6a72e1049242415e07f2b9" # v0.13.0
+  source = "git::https://github.com/kjiwa/terraform-aws-status-page.git//modules/status?ref=1d9739f8656e591ae8614cb696d63c678eea9601" # v0.17.1
 
   name_prefix      = "eggdrop"
   bucket_name      = "${replace(var.domain_name, ".", "-")}-status"

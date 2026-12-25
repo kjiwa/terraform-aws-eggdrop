@@ -1,6 +1,6 @@
 #!/bin/sh
 # Boot glue: swap, install Eggdrop (a cached build, else compiled from the bot
-# bucket's pinned release), start it, and install unattended security updates. The readonly assignments
+# bucket's pinned release) and start it. The readonly assignments
 # below are Terraform templatefile() substitutions baked in at plan time; the
 # rest is plain POSIX sh.
 set -eu
@@ -139,7 +139,7 @@ make_swap() {
   swapon /swapfile
 }
 
-# A nano has no room for dnf beside the bot and wedges without swap. fallocate
+# A nano wedges under dnf without swap. fallocate
 # is instant; a filesystem that cannot swap on a preallocated file gets a
 # written one.
 enable_swap() {
@@ -150,17 +150,6 @@ enable_swap() {
     make_swap
   fi
   echo "/swapfile none swap sw 0 0" >>"$FSTAB"
-}
-
-enable_security_updates() {
-  log "Installing dnf-automatic..."
-  if retry dnf install -y dnf-automatic; then
-    sed -i 's/^upgrade_type = .*/upgrade_type = security/' /etc/dnf/automatic.conf
-    sed -i 's/^apply_updates = .*/apply_updates = yes/' /etc/dnf/automatic.conf
-    systemctl enable --now dnf-automatic.timer
-  else
-    log "dnf-automatic install failed; continuing without unattended security updates"
-  fi
 }
 
 install_build_tools() {
@@ -325,7 +314,6 @@ main() {
   write_units
   systemctl daemon-reload
   systemctl enable --now eggdrop.service eggdrop-config-sync.timer
-  enable_security_updates
   log "Done."
 }
 
